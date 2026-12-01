@@ -16,6 +16,94 @@ var ETIQUETAS_CATEGORIA = {
     OTRO: "Otros"
 };
 
+var datosMediosPago = [];
+var datosTopProductos = [];
+var ordenRecaudacion = {
+    medios: { columna: null, asc: true },
+    top: { columna: null, asc: true }
+};
+
+function ordenarTablaRecaudacion(tabla, columna) {
+    const o = ordenRecaudacion[tabla];
+    if (o.columna === columna) {
+        o.asc = !o.asc;
+    } else {
+        o.columna = columna;
+        o.asc = true;
+    }
+    actualizarIconosOrdenRecaudacion(tabla);
+    if (tabla === "medios") renderizarTablaMedios(); else renderizarTablaTop();
+}
+
+function actualizarIconosOrdenRecaudacion(tabla) {
+    const columnas = tabla === "medios" ? ["medioPago", "cantidad", "total"] : ["producto", "unidades", "recaudado"];
+    const o = ordenRecaudacion[tabla];
+    columnas.forEach(col => {
+        const btn = document.getElementById(`th-${tabla}-btn-${col}`);
+        const icon = document.getElementById(`th-${tabla}-icon-${col}`);
+        if (!btn || !icon) return;
+        if (o.columna === col) {
+            btn.classList.add("active");
+            icon.innerHTML = o.asc ? "&#9650;" : "&#9660;";
+        } else {
+            btn.classList.remove("active");
+            icon.innerHTML = "&#8693;";
+        }
+    });
+}
+
+function ordenarLista(lista, columna, asc, esTexto, obtener) {
+    if (!columna) return lista;
+    return [...lista].sort((a, b) => {
+        const va = obtener(a), vb = obtener(b);
+        const r = esTexto ? String(va).localeCompare(String(vb), "es") : (Number(va) - Number(vb));
+        return asc ? r : -r;
+    });
+}
+
+function renderizarTablaMedios() {
+    const tbody = document.getElementById("tbody-reporte-medios");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+    if (datosMediosPago.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="3" class="text-center">Sin ventas registradas en el período.</td></tr>`;
+        return;
+    }
+    const o = ordenRecaudacion.medios;
+    const lista = ordenarLista(datosMediosPago, o.columna, o.asc, o.columna === "medioPago", m => m[o.columna]);
+    lista.forEach(m => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td><span class="badge badge-admin">${m.medioPago}</span></td>
+            <td>${m.cantidad}</td>
+            <td><strong>$${m.total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</strong></td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function renderizarTablaTop() {
+    const tbody = document.getElementById("tbody-reporte-top");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+    if (datosTopProductos.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="3" class="text-center">Sin productos vendidos en el período.</td></tr>`;
+        return;
+    }
+    const o = ordenRecaudacion.top;
+    const lista = ordenarLista(datosTopProductos, o.columna, o.asc, o.columna === "producto",
+        t => o.columna === "producto" ? `${t.descripcion || ""} ${t.codigo || ""}` : t[o.columna]);
+    lista.forEach(t => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td><code>${t.codigo}</code> ${t.descripcion}</td>
+            <td>${formatearCantidad(t.unidades)}</td>
+            <td><strong>$${t.recaudado.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</strong></td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
 function formatearCantidad(valor) {
     return Number(Number(valor || 0).toFixed(3));
 }
@@ -42,39 +130,10 @@ async function consultarRecaudacion() {
         renderizarGraficoCategorias(data.porCategoria || [], totalRecaudado);
         renderizarGraficoEvolucion(data.evolucionDiaria || []);
 
-        const tbodyMedios = document.getElementById("tbody-reporte-medios");
-        tbodyMedios.innerHTML = "";
-        const medios = data.porMedioPago || [];
-        if (medios.length === 0) {
-            tbodyMedios.innerHTML = `<tr><td colspan="3" class="text-center">Sin ventas registradas en el período.</td></tr>`;
-        } else {
-            medios.forEach(m => {
-                const tr = document.createElement("tr");
-                tr.innerHTML = `
-                    <td><span class="badge badge-admin">${m.medioPago}</span></td>
-                    <td>${m.cantidad}</td>
-                    <td><strong>$${m.total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</strong></td>
-                `;
-                tbodyMedios.appendChild(tr);
-            });
-        }
-
-        const tbodyTop = document.getElementById("tbody-reporte-top");
-        tbodyTop.innerHTML = "";
-        const tops = data.topProductos || [];
-        if (tops.length === 0) {
-            tbodyTop.innerHTML = `<tr><td colspan="3" class="text-center">Sin productos vendidos en el período.</td></tr>`;
-        } else {
-            tops.forEach(t => {
-                const tr = document.createElement("tr");
-                tr.innerHTML = `
-                    <td><code>${t.codigo}</code> ${t.descripcion}</td>
-                    <td>${formatearCantidad(t.unidades)}</td>
-                    <td><strong>$${t.recaudado.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</strong></td>
-                `;
-                tbodyTop.appendChild(tr);
-            });
-        }
+        datosMediosPago = data.porMedioPago || [];
+        datosTopProductos = data.topProductos || [];
+        renderizarTablaMedios();
+        renderizarTablaTop();
 
         renderizarTablaSinRotacion(data.sinRotacion || []);
 

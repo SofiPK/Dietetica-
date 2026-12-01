@@ -111,7 +111,7 @@ function renderizarSidebar(seccionActiva, rol) {
         { id: "ventas", label: "Registrar Venta", href: "ventas.html", visible: esAdmin || esEmpleado },
         { id: "historial-ventas", label: "Historial de Ventas", href: "historial-ventas.html", visible: esAdmin || esEmpleado },
         { id: "productos", label: "Inventario de Productos", href: "productos.html", visible: esAdmin || esEmpleado },
-        { id: "stock-bajo", label: "Stock crítico", href: "stock-bajo.html", visible: true },
+        { id: "stock-bajo", label: "Stock crítico", href: "stock-bajo.html", visible: esGerente },
         { id: "clientes", label: "Clientes", href: "clientes.html", visible: esAdmin },
         { id: "recaudacion", label: "Reporte de Recaudación", href: "recaudacion.html", visible: esAdmin || esGerente },
         { id: "usuarios", label: "Gestión de Usuarios", href: "usuarios.html", visible: esAdmin }

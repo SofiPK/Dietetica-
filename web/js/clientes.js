@@ -162,6 +162,16 @@ function editarCliente(id) {
     document.getElementById("modal-cliente").style.display = "flex";
 }
 
+function validarDatosCliente(c) {
+    const soloLetras = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/;
+    if (!soloLetras.test(c.nombre)) return "El nombre solo puede contener letras.";
+    if (!soloLetras.test(c.apellido)) return "El apellido solo puede contener letras.";
+    if (c.dniCuit && !/^[0-9]{8}$/.test(c.dniCuit)) return "El DNI debe tener exactamente 8 números.";
+    if (c.telefono && !/^[0-9]{10}$/.test(c.telefono)) return "El teléfono debe tener exactamente 10 números (sin guiones ni espacios).";
+    if (c.email && !/^[A-Za-z0-9._]+@gmail\.com$/.test(c.email)) return "El correo debe terminar en @gmail.com.";
+    return null;
+}
+
 async function guardarCliente(e) {
     e.preventDefault();
     const existente = editandoClienteId ? listaClientesGlobal.find(item => item.id === editandoClienteId) : null;
@@ -175,6 +185,13 @@ async function guardarCliente(e) {
         email: document.getElementById("cli-email").value.trim(),
         activo: existente ? existente.activo : true
     };
+    payload.email = payload.email.toLowerCase();
+
+    const errorValidacion = validarDatosCliente(payload);
+    if (errorValidacion) {
+        alert(errorValidacion);
+        return;
+    }
 
     try {
         const res = await fetch("/api/clientes", {

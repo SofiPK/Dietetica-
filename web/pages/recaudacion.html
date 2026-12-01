@@ -87,9 +87,21 @@
                                 <table class="table">
                                     <thead>
                                         <tr>
-                                            <th>Medio de Pago</th>
-                                            <th>Operaciones</th>
-                                            <th>Total Recaudado</th>
+                                            <th>
+                                                <button type="button" class="th-filter-btn" id="th-medios-btn-medioPago" onclick="ordenarTablaRecaudacion('medios', 'medioPago')">
+                                                    Medio de Pago <span class="th-filter-icon" id="th-medios-icon-medioPago">&#8693;</span>
+                                                </button>
+                                            </th>
+                                            <th>
+                                                <button type="button" class="th-filter-btn" id="th-medios-btn-cantidad" onclick="ordenarTablaRecaudacion('medios', 'cantidad')">
+                                                    Operaciones <span class="th-filter-icon" id="th-medios-icon-cantidad">&#8693;</span>
+                                                </button>
+                                            </th>
+                                            <th>
+                                                <button type="button" class="th-filter-btn" id="th-medios-btn-total" onclick="ordenarTablaRecaudacion('medios', 'total')">
+                                                    Total Recaudado <span class="th-filter-icon" id="th-medios-icon-total">&#8693;</span>
+                                                </button>
+                                            </th>
                                         </tr>
                                     </thead>
                                     <tbody id="tbody-reporte-medios">
@@ -105,9 +117,21 @@
                                 <table class="table">
                                     <thead>
                                         <tr>
-                                            <th>Producto</th>
-                                            <th>Unidades</th>
-                                            <th>Recaudado</th>
+                                            <th>
+                                                <button type="button" class="th-filter-btn" id="th-top-btn-producto" onclick="ordenarTablaRecaudacion('top', 'producto')">
+                                                    Producto <span class="th-filter-icon" id="th-top-icon-producto">&#8693;</span>
+                                                </button>
+                                            </th>
+                                            <th>
+                                                <button type="button" class="th-filter-btn" id="th-top-btn-unidades" onclick="ordenarTablaRecaudacion('top', 'unidades')">
+                                                    Unidades <span class="th-filter-icon" id="th-top-icon-unidades">&#8693;</span>
+                                                </button>
+                                            </th>
+                                            <th>
+                                                <button type="button" class="th-filter-btn" id="th-top-btn-recaudado" onclick="ordenarTablaRecaudacion('top', 'recaudado')">
+                                                    Recaudado <span class="th-filter-icon" id="th-top-icon-recaudado">&#8693;</span>
+                                                </button>
+                                            </th>
                                         </tr>
                                     </thead>
                                     <tbody id="tbody-reporte-top">

@@ -143,6 +143,16 @@ async function guardarUsuario(e) {
         activo: existente ? existente.activo : true
     };
 
+    const soloLetras = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/;
+    let errorValidacion = null;
+    if (!soloLetras.test(payload.nombre)) errorValidacion = "El nombre solo puede contener letras.";
+    else if (!soloLetras.test(payload.apellido)) errorValidacion = "El apellido solo puede contener letras.";
+    if (errorValidacion) {
+        errorBox.textContent = errorValidacion;
+        errorBox.style.display = "block";
+        return;
+    }
+
     try {
         const res = await fetch("/api/usuarios", {
             method: editandoUsuarioId ? "PUT" : "POST",

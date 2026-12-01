@@ -70,27 +70,27 @@
                         </header>
                         <form id="form-cliente" onsubmit="guardarCliente(event)">
                             <div class="form-group">
-                                <label for="cli-dni">DNI / CUIT</label>
-                                <input type="text" id="cli-dni" placeholder="Ej: 32456789">
+                                <label for="cli-dni">DNI</label>
+                                <input type="text" id="cli-dni" maxlength="8" inputmode="numeric" pattern="[0-9]{8}" title="El DNI debe tener exactamente 8 números" placeholder="Ej: 32456789" oninput="this.value=this.value.replace(/\D/g,'')">
                             </div>
                             <div class="form-row">
                                 <div class="form-group">
                                     <label for="cli-nombre">Nombre</label>
-                                    <input type="text" id="cli-nombre" required placeholder="Ej: Lucía">
+                                    <input type="text" id="cli-nombre" required pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+" title="El nombre solo puede tener letras" placeholder="Ej: Lucía" oninput="this.value=this.value.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]/g,'')">
                                 </div>
                                 <div class="form-group">
                                     <label for="cli-apellido">Apellido</label>
-                                    <input type="text" id="cli-apellido" required placeholder="Ej: Fernández">
+                                    <input type="text" id="cli-apellido" required pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+" title="El apellido solo puede tener letras" placeholder="Ej: Fernández" oninput="this.value=this.value.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]/g,'')">
                                 </div>
                             </div>
                             <div class="form-row">
                                 <div class="form-group">
                                     <label for="cli-telefono">Teléfono</label>
-                                    <input type="text" id="cli-telefono" placeholder="Ej: 291-4567890">
+                                    <input type="text" id="cli-telefono" maxlength="10" inputmode="numeric" pattern="[0-9]{10}" title="El teléfono debe tener exactamente 10 números (sin guiones ni espacios)" placeholder="Ej: 2914567890" oninput="this.value=this.value.replace(/\D/g,'')">
                                 </div>
                                 <div class="form-group">
                                     <label for="cli-email">Correo Electrónico</label>
-                                    <input type="email" id="cli-email" placeholder="cliente@correo.com">
+                                    <input type="email" id="cli-email" pattern="[A-Za-z0-9._]+@gmail\.com" title="El correo debe terminar en @gmail.com" placeholder="cliente@gmail.com">
                                 </div>
                             </div>
                             <div class="modal-footer">

@@ -2,12 +2,15 @@ package com.vidanatural.service;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import com.vidanatural.dao.UsuarioDAO;
 import com.vidanatural.model.Usuario;
 import com.vidanatural.security.Rol;
 
 public class GestorUsuarios {
+
+    private static final Pattern SOLO_LETRAS = Pattern.compile("^[\\p{L} ]+$");
 
     private final UsuarioDAO usuarioDAO;
 
@@ -35,6 +38,12 @@ public class GestorUsuarios {
         }
         if (usuario.getApellido() == null || usuario.getApellido().trim().isEmpty()) {
             throw new IllegalArgumentException("El apellido es obligatorio.");
+        }
+        if (!SOLO_LETRAS.matcher(usuario.getNombre().trim()).matches()) {
+            throw new IllegalArgumentException("El nombre solo puede contener letras.");
+        }
+        if (!SOLO_LETRAS.matcher(usuario.getApellido().trim()).matches()) {
+            throw new IllegalArgumentException("El apellido solo puede contener letras.");
         }
         if (usuario.getContrasena() == null || usuario.getContrasena().trim().length() < 4) {
             throw new IllegalArgumentException("La contraseña debe tener al menos 4 caracteres.");
@@ -69,6 +78,12 @@ public class GestorUsuarios {
         }
         if (usuario.getApellido() == null || usuario.getApellido().trim().isEmpty()) {
             throw new IllegalArgumentException("El apellido es obligatorio.");
+        }
+        if (!SOLO_LETRAS.matcher(usuario.getNombre().trim()).matches()) {
+            throw new IllegalArgumentException("El nombre solo puede contener letras.");
+        }
+        if (!SOLO_LETRAS.matcher(usuario.getApellido().trim()).matches()) {
+            throw new IllegalArgumentException("El apellido solo puede contener letras.");
         }
         if (usuario.getRol() == null) {
             throw new IllegalArgumentException("Debe seleccionar un rol válido (ADMIN, GERENTE o EMPLEADO).");
