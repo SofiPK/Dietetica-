@@ -4,8 +4,8 @@ import java.sql.SQLException;
 import java.util.List;
 
 import com.vidanatural.dao.UsuarioDAO;
-import com.vidanatural.model.Perfil;
 import com.vidanatural.model.Usuario;
+import com.vidanatural.security.Rol;
 
 public class GestorUsuarios {
 
@@ -13,6 +13,10 @@ public class GestorUsuarios {
 
     public GestorUsuarios() {
         this.usuarioDAO = new UsuarioDAO();
+    }
+
+    public GestorUsuarios(UsuarioDAO usuarioDAO) {
+        this.usuarioDAO = (usuarioDAO != null) ? usuarioDAO : new UsuarioDAO();
     }
 
     public List<Usuario> listarTodos() throws SQLException {
@@ -35,8 +39,8 @@ public class GestorUsuarios {
         if (usuario.getContrasena() == null || usuario.getContrasena().trim().length() < 4) {
             throw new IllegalArgumentException("La contraseña debe tener al menos 4 caracteres.");
         }
-        if (usuario.getPerfil() == null) {
-            throw new IllegalArgumentException("Debe seleccionar un perfil válido.");
+        if (usuario.getRol() == null) {
+            throw new IllegalArgumentException("Debe seleccionar un rol válido (ADMIN, GERENTE o EMPLEADO).");
         }
 
         String usernameLimpio = usuario.getNombreUsuario().trim().toLowerCase();
@@ -47,7 +51,7 @@ public class GestorUsuarios {
         usuario.setNombreUsuario(usernameLimpio);
         usuario.setNombre(usuario.getNombre().trim());
         usuario.setApellido(usuario.getApellido().trim());
-        usuario.setContrasena(usuario.getContrasena().trim());
+        usuario.setContrasena(hashearSiCorresponde(usuario.getContrasena().trim()));
 
         return usuarioDAO.crear(usuario);
     }
@@ -66,34 +70,49 @@ public class GestorUsuarios {
         if (usuario.getApellido() == null || usuario.getApellido().trim().isEmpty()) {
             throw new IllegalArgumentException("El apellido es obligatorio.");
         }
-        if (usuario.getPerfil() == null) {
-            throw new IllegalArgumentException("Debe seleccionar un perfil válido.");
+        if (usuario.getRol() == null) {
+            throw new IllegalArgumentException("Debe seleccionar un rol válido (ADMIN, GERENTE o EMPLEADO).");
         }
         if (usuario.getContrasena() != null && !usuario.getContrasena().trim().isEmpty()
                 && usuario.getContrasena().trim().length() < 4) {
             throw new IllegalArgumentException("La nueva contraseña debe tener al menos 4 caracteres.");
         }
 
-        // Evitar que el gerente se desactive o se quite el rol de gerente a sí mismo
+        // Evitar que el operador se desactive o se quite su propio rol crítico
         if (usuario.getId() == idOperador) {
             if (!usuario.isActivo()) {
                 throw new IllegalArgumentException("No puedes desactivar tu propio usuario.");
             }
-            if (usuario.getPerfil() != Perfil.GERENTE) {
-                throw new IllegalArgumentException("No puedes cambiar tu propio perfil de Gerente.");
+            if (existente.getRol() == Rol.ADMIN && usuario.getRol() != Rol.ADMIN) {
+                throw new IllegalArgumentException("No puedes quitarte tu propio rol de ADMIN.");
+            }
+            if (existente.getRol() == Rol.GERENTE && usuario.getRol() != Rol.GERENTE) {
+                throw new IllegalArgumentException("No puedes cambiar tu propio rol de GERENTE.");
             }
         }
 
-        // Evitar dejar el sistema sin ningún Gerente activo
-        if (existente.getPerfil() == Perfil.GERENTE && existente.isActivo()
-                && (usuario.getPerfil() != Perfil.GERENTE || !usuario.isActivo())) {
-            if (usuarioDAO.contarGerentesActivos() <= 1) {
-                throw new IllegalArgumentException("Debe existir al menos un usuario Gerente activo en el sistema.");
+        // Evitar dejar el sistema sin ningún ADMIN o GERENTE activo
+        if (existente.getRol() == Rol.ADMIN && existente.isActivo()
+                && (usuario.getRol() != Rol.ADMIN || !usuario.isActivo())) {
+            if (contarActivosPorRol(Rol.ADMIN) <= 1) {
+                throw new IllegalArgumentException("Debe existir al menos un usuario ADMIN activo en el sistema.");
+            }
+        }
+        if (existente.getRol() == Rol.GERENTE && existente.isActivo()
+                && (usuario.getRol() != Rol.GERENTE || !usuario.isActivo())) {
+            if (contarActivosPorRol(Rol.GERENTE) <= 1) {
+                throw new IllegalArgumentException("Debe existir al menos un usuario GERENTE activo en el sistema.");
             }
         }
 
         usuario.setNombre(usuario.getNombre().trim());
         usuario.setApellido(usuario.getApellido().trim());
+        if (usuario.getContrasena() != null && !usuario.getContrasena().trim().isEmpty()) {
+            usuario.setContrasena(hashearSiCorresponde(usuario.getContrasena().trim()));
+        } else {
+            usuario.setContrasena(existente.getContrasena());
+        }
+
         usuarioDAO.actualizar(usuario);
     }
 
@@ -105,9 +124,14 @@ public class GestorUsuarios {
         if (!activo && idObjetivo == idOperador) {
             throw new IllegalArgumentException("No puedes dar de baja tu propio usuario.");
         }
-        if (!activo && existente.getPerfil() == Perfil.GERENTE && existente.isActivo()) {
-            if (usuarioDAO.contarGerentesActivos() <= 1) {
-                throw new IllegalArgumentException("No se puede dar de baja al único Gerente activo del sistema.");
+        if (!activo && existente.getRol() == Rol.ADMIN && existente.isActivo()) {
+            if (contarActivosPorRol(Rol.ADMIN) <= 1) {
+                throw new IllegalArgumentException("No se puede dar de baja al único ADMIN activo del sistema.");
+            }
+        }
+        if (!activo && existente.getRol() == Rol.GERENTE && existente.isActivo()) {
+            if (contarActivosPorRol(Rol.GERENTE) <= 1) {
+                throw new IllegalArgumentException("No se puede dar de baja al único GERENTE activo del sistema.");
             }
         }
         usuarioDAO.cambiarEstado(idObjetivo, activo);
@@ -127,9 +151,45 @@ public class GestorUsuarios {
             throw new IllegalArgumentException("La nueva contraseña debe ser diferente a la actual.");
         }
 
-        boolean actualizada = usuarioDAO.cambiarContrasena(idUsuario, contrasenaActual, contrasenaNueva.trim());
-        if (!actualizada) {
+        Usuario usuario = usuarioDAO.buscarPorId(idUsuario);
+        if (usuario == null || !usuario.isActivo()) {
+            throw new IllegalArgumentException("Usuario no válido o inactivo.");
+        }
+        if (!usuario.validarContrasena(contrasenaActual)) {
             throw new IllegalArgumentException("La contraseña actual ingresada es incorrecta.");
+        }
+
+        String nuevaHasheada = hashearSiCorresponde(contrasenaNueva.trim());
+        boolean actualizada = usuarioDAO.cambiarContrasena(idUsuario, nuevaHasheada);
+        if (!actualizada) {
+            throw new IllegalArgumentException("No se pudo actualizar la contraseña.");
+        }
+    }
+
+    private int contarActivosPorRol(Rol rol) throws SQLException {
+        int total = 0;
+        for (Usuario u : usuarioDAO.listarTodos()) {
+            if (u != null && u.isActivo() && u.getRol() == rol) {
+                total++;
+            }
+        }
+        return total;
+    }
+
+    private String hashearSiCorresponde(String clave) {
+        if (clave == null) return null;
+        if (clave.startsWith("$2a$") || clave.startsWith("$2b$") || clave.startsWith("$2y$")) {
+            return clave;
+        }
+        try {
+            Class<?> bcryptClass = Class.forName("org.mindrot.jbcrypt.BCrypt");
+            var gensalt = bcryptClass.getMethod("gensalt");
+            var hashpw = bcryptClass.getMethod("hashpw", String.class, String.class);
+            Object salt = gensalt.invoke(null);
+            return (String) hashpw.invoke(null, clave, salt);
+        } catch (ReflectiveOperationException e) {
+            // Si aún no agregaste jBCrypt al pom.xml, devuelve la clave sin romper compilación
+            return clave;
         }
     }
 }

@@ -1,9 +1,9 @@
 /**
- * DIETÉTICA VIDA NATURAL — GESTIÓN DE USUARIOS Y PERFILES (SOLO GERENTE)
+ * DIETÉTICA VIDA NATURAL — GESTIÓN DE USUARIOS Y ROLES (SOLO ADMIN, V1)
  */
 
-let listaUsuariosGlobal = [];
-let editandoUsuarioId = null;
+var listaUsuariosGlobal = [];
+var editandoUsuarioId = null;
 
 document.addEventListener("DOMContentLoaded", () => {
     if (!inicializarLayout("usuarios")) return;
@@ -31,9 +31,15 @@ function filtrarUsuarios() {
         (u.nombreUsuario && u.nombreUsuario.toLowerCase().includes(txt)) ||
         (u.nombre && u.nombre.toLowerCase().includes(txt)) ||
         (u.apellido && u.apellido.toLowerCase().includes(txt)) ||
-        (u.perfil && u.perfil.toLowerCase().includes(txt))
+        (u.rol && u.rol.toLowerCase().includes(txt))
     );
     renderizarTablaUsuarios(filtrados);
+}
+
+function obtenerBadgeRol(rol) {
+    if (rol === "ADMIN") return `<span class="badge badge-admin">ADMIN</span>`;
+    if (rol === "GERENTE") return `<span class="badge badge-gerente">GERENTE</span>`;
+    return `<span class="badge badge-empleado">EMPLEADO</span>`;
 }
 
 function renderizarTablaUsuarios(usuarios) {
@@ -48,9 +54,6 @@ function renderizarTablaUsuarios(usuarios) {
 
     usuarios.forEach(u => {
         const esMismoUsuario = usuarioActual && u.id === usuarioActual.id;
-        const badgePerfil = u.perfil === "GERENTE"
-            ? `<span class="badge badge-gerente">GERENTE</span>`
-            : `<span class="badge badge-admin">ADMINISTRATIVO</span>`;
 
         const botonEstado = esMismoUsuario
             ? `<span class="badge" title="No puedes desactivar tu propia cuenta">Sesión actual</span>`
@@ -62,7 +65,7 @@ function renderizarTablaUsuarios(usuarios) {
         tr.innerHTML = `
             <td><code>${u.nombreUsuario}</code></td>
             <td><strong>${u.nombre} ${u.apellido}</strong></td>
-            <td>${badgePerfil}</td>
+            <td>${obtenerBadgeRol(u.rol)}</td>
             <td>
                 <span class="badge ${u.activo ? 'badge-success' : 'badge-danger'}">
                     ${u.activo ? 'Activo' : 'Inactivo'}
@@ -110,7 +113,7 @@ function editarUsuario(id) {
     inputUser.value = u.nombreUsuario;
     inputUser.disabled = true;
 
-    document.getElementById("usr-perfil").value = u.perfil;
+    document.getElementById("usr-rol").value = u.rol;
     document.getElementById("usr-nombre").value = u.nombre;
     document.getElementById("usr-apellido").value = u.apellido;
 
@@ -135,7 +138,7 @@ async function guardarUsuario(e) {
         nombreUsuario: document.getElementById("usr-username").value.trim(),
         nombre: document.getElementById("usr-nombre").value.trim(),
         apellido: document.getElementById("usr-apellido").value.trim(),
-        perfil: document.getElementById("usr-perfil").value,
+        rol: document.getElementById("usr-rol").value,
         contrasena: document.getElementById("usr-password").value,
         activo: existente ? existente.activo : true
     };

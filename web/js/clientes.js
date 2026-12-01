@@ -1,11 +1,11 @@
 /**
- * DIETÉTICA VIDA NATURAL — GESTIÓN DE CLIENTES
+ * DIETÉTICA VIDA NATURAL — GESTIÓN DE CLIENTES (V1)
  */
 
-let listaClientesGlobal = [];
-let editandoClienteId = null;
-let ordenClientesColumna = null;
-let ordenClientesAsc = true;
+var listaClientesGlobal = [];
+var editandoClienteId = null;
+var ordenClientesColumna = null;
+var ordenClientesAsc = true;
 
 document.addEventListener("DOMContentLoaded", () => {
     if (!inicializarLayout("clientes")) return;
@@ -13,16 +13,19 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 async function cargarClientes() {
-    const esAdmin = usuarioActual && usuarioActual.perfil === "ADMINISTRATIVO";
+    const esAdmin = usuarioActual && usuarioActual.rol === "ADMIN";
     const btnNuevo = document.getElementById("btn-nuevo-cliente");
     if (btnNuevo) btnNuevo.style.display = esAdmin ? "inline-flex" : "none";
 
     try {
         const res = await fetch("/api/clientes");
+        if (!res.ok) throw new Error("HTTP " + res.status);
         listaClientesGlobal = await res.json();
         aplicarFiltroYOrdenClientes();
     } catch (err) {
         console.error("Error al cargar clientes:", err);
+        const tbody = document.getElementById("tbody-clientes");
+        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center">No se pudieron cargar los clientes.</td></tr>`;
     }
 }
 
@@ -99,12 +102,12 @@ function aplicarFiltroYOrdenClientes() {
 }
 
 function renderizarTablaClientes(clientes) {
-    const esAdmin = usuarioActual && usuarioActual.perfil === "ADMINISTRATIVO";
+    const esAdmin = usuarioActual && usuarioActual.rol === "ADMIN";
     const tbody = document.getElementById("tbody-clientes");
     tbody.innerHTML = "";
 
     if (!clientes || clientes.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="text-center">No hay clientes registrados.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center">No hay clientes registrados.</td></tr>`;
         return;
     }
 
@@ -119,11 +122,10 @@ function renderizarTablaClientes(clientes) {
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td><code>${c.dniCuit}</code></td>
+            <td><code>${c.dniCuit || "-"}</code></td>
             <td><strong>${c.nombre} ${c.apellido}</strong></td>
             <td>${c.telefono || "-"}</td>
             <td>${c.email || "-"}</td>
-            <td><span class="badge ${c.aceptaPromociones ? 'badge-success' : ''}">${c.aceptaPromociones ? 'Suscripto' : 'No'}</span></td>
             <td><span class="badge ${c.activo ? 'badge-success' : 'badge-danger'}">${c.activo ? 'Activo' : 'Inactivo'}</span></td>
             <td style="white-space: nowrap;">${acciones}</td>
         `;
@@ -139,7 +141,6 @@ function abrirModalCliente() {
     editandoClienteId = null;
     document.getElementById("modal-cliente-titulo").textContent = "Registrar Cliente";
     document.getElementById("form-cliente").reset();
-    document.getElementById("cli-acepta-promos").checked = true;
     document.getElementById("modal-cliente").style.display = "flex";
 }
 
@@ -153,12 +154,11 @@ function editarCliente(id) {
 
     editandoClienteId = c.id;
     document.getElementById("modal-cliente-titulo").textContent = "Modificar Cliente";
-    document.getElementById("cli-dni").value = c.dniCuit;
+    document.getElementById("cli-dni").value = c.dniCuit || "";
     document.getElementById("cli-nombre").value = c.nombre;
     document.getElementById("cli-apellido").value = c.apellido;
     document.getElementById("cli-telefono").value = c.telefono || "";
     document.getElementById("cli-email").value = c.email || "";
-    document.getElementById("cli-acepta-promos").checked = !!c.aceptaPromociones;
     document.getElementById("modal-cliente").style.display = "flex";
 }
 
@@ -173,7 +173,6 @@ async function guardarCliente(e) {
         apellido: document.getElementById("cli-apellido").value.trim(),
         telefono: document.getElementById("cli-telefono").value.trim(),
         email: document.getElementById("cli-email").value.trim(),
-        aceptaPromociones: document.getElementById("cli-acepta-promos").checked,
         activo: existente ? existente.activo : true
     };
 

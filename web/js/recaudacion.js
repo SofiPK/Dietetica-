@@ -1,5 +1,5 @@
 /**
- * DIETÉTICA VIDA NATURAL — REPORTE DE RECAUDACIÓN Y ESTADÍSTICAS (GERENTE)
+ * DIETÉTICA VIDA NATURAL — REPORTE DE RECAUDACIÓN Y ESTADÍSTICAS (V1)
  */
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -7,7 +7,7 @@ document.addEventListener("DOMContentLoaded", () => {
     consultarRecaudacion();
 });
 
-const ETIQUETAS_CATEGORIA = {
+var ETIQUETAS_CATEGORIA = {
     CEREAL: "Cereales",
     SEMILLA: "Semillas",
     FRUTO_SECO: "Frutos Secos",
@@ -15,6 +15,10 @@ const ETIQUETAS_CATEGORIA = {
     SUPLEMENTO: "Suplementos",
     OTRO: "Otros"
 };
+
+function formatearCantidad(valor) {
+    return Number(Number(valor || 0).toFixed(3));
+}
 
 async function consultarRecaudacion() {
     const desde = document.getElementById("fecha-desde").value;
@@ -34,15 +38,10 @@ async function consultarRecaudacion() {
         document.getElementById("kpi-monto-recaudado").textContent = `$ ${totalRecaudado.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
         document.getElementById("kpi-cant-ventas").textContent = data.cantidadVentas || 0;
         document.getElementById("kpi-ticket-promedio").textContent = `$ ${(data.ticketPromedio || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
-        document.getElementById("kpi-total-descuentos").textContent = `$ ${(data.totalDescuentos || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
 
-        // 1. Gráfico de barras por categoría
         renderizarGraficoCategorias(data.porCategoria || [], totalRecaudado);
-
-        // 2. Gráfico de evolución diaria
         renderizarGraficoEvolucion(data.evolucionDiaria || []);
 
-        // 3. Tabla de medios de pago
         const tbodyMedios = document.getElementById("tbody-reporte-medios");
         tbodyMedios.innerHTML = "";
         const medios = data.porMedioPago || [];
@@ -60,7 +59,6 @@ async function consultarRecaudacion() {
             });
         }
 
-        // 4. Tabla Top 5 productos
         const tbodyTop = document.getElementById("tbody-reporte-top");
         tbodyTop.innerHTML = "";
         const tops = data.topProductos || [];
@@ -71,14 +69,13 @@ async function consultarRecaudacion() {
                 const tr = document.createElement("tr");
                 tr.innerHTML = `
                     <td><code>${t.codigo}</code> ${t.descripcion}</td>
-                    <td>${t.unidades} u.</td>
+                    <td>${formatearCantidad(t.unidades)}</td>
                     <td><strong>$${t.recaudado.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</strong></td>
                 `;
                 tbodyTop.appendChild(tr);
             });
         }
 
-        // 5. Tabla de productos sin rotación
         renderizarTablaSinRotacion(data.sinRotacion || []);
 
     } catch (err) {
@@ -105,7 +102,7 @@ function renderizarGraficoCategorias(categorias, totalGeneral) {
         return `
             <div class="bar-chart-item">
                 <div class="bar-chart-header">
-                    <span><strong>${nombreCat}</strong> <small style="color: var(--text-secondary);">(${c.unidades} u.)</small></span>
+                    <span><strong>${nombreCat}</strong> <small style="color: var(--text-secondary);">(${formatearCantidad(c.unidades)})</small></span>
                     <span><strong>$${c.recaudado.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</strong> <small style="color: var(--primary);">(${porcentajeTotal}%)</small></span>
                 </div>
                 <div class="bar-chart-track">
@@ -125,7 +122,6 @@ function renderizarGraficoEvolucion(dias) {
         return;
     }
 
-    // Mostrar hasta los últimos 14 días con actividad para mantener legibilidad
     const visibles = dias.slice(-14);
     const maxTotal = Math.max(...visibles.map(d => d.total), 1);
 
@@ -172,7 +168,7 @@ function renderizarTablaSinRotacion(productos) {
             <td><code>${p.codigo}</code></td>
             <td>${p.descripcion}</td>
             <td><span class="badge">${nombreCat}</span></td>
-            <td><strong>${p.stockActual} u.</strong></td>
+            <td><strong>${formatearCantidad(p.stockActual)}</strong></td>
             <td>$${p.precioUnitario.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
         `;
         tbody.appendChild(tr);

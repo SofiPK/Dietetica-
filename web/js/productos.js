@@ -1,28 +1,35 @@
 /**
- * DIETÉTICA VIDA NATURAL — INVENTARIO DE PRODUCTOS
+ * DIETÉTICA VIDA NATURAL — INVENTARIO DE PRODUCTOS (V1)
  */
 
-let listaProductosGlobal = [];
-let editandoProductoCodigo = null;
-let ordenProductosColumna = null;
-let ordenProductosAsc = true;
+var listaProductosGlobal = [];
+var editandoProductoCodigo = null;
+var ordenProductosColumna = null;
+var ordenProductosAsc = true;
 
 document.addEventListener("DOMContentLoaded", () => {
     if (!inicializarLayout("productos")) return;
     cargarProductos();
 });
 
+function formatearStock(valor) {
+    return Number(Number(valor || 0).toFixed(3));
+}
+
 async function cargarProductos() {
-    const esAdmin = usuarioActual && usuarioActual.perfil === "ADMINISTRATIVO";
+    const esAdmin = usuarioActual && usuarioActual.rol === "ADMIN";
     const btnNuevo = document.getElementById("btn-nuevo-producto");
     if (btnNuevo) btnNuevo.style.display = esAdmin ? "inline-flex" : "none";
 
     try {
         const res = await fetch("/api/productos");
+        if (!res.ok) throw new Error("HTTP " + res.status);
         listaProductosGlobal = await res.json();
         aplicarFiltroYOrdenProductos();
     } catch (err) {
         console.error("Error al cargar productos:", err);
+        const tbody = document.getElementById("tbody-productos");
+        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center">No se pudieron cargar los productos.</td></tr>`;
     }
 }
 
@@ -94,7 +101,7 @@ function aplicarFiltroYOrdenProductos() {
 }
 
 function renderizarTablaProductos(productos) {
-    const esAdmin = usuarioActual && usuarioActual.perfil === "ADMINISTRATIVO";
+    const esAdmin = usuarioActual && usuarioActual.rol === "ADMIN";
     const tbody = document.getElementById("tbody-productos");
     tbody.innerHTML = "";
 
@@ -106,8 +113,8 @@ function renderizarTablaProductos(productos) {
     productos.forEach(p => {
         const accionesHtml = esAdmin
             ? `<button class="btn btn-secondary btn-sm" onclick="editarProducto('${p.codigo}')">Modificar</button>
-               ${p.activo 
-                   ? `<button class="btn btn-outline-danger btn-sm" onclick="darBajaProducto('${p.codigo}')">Baja</button>` 
+               ${p.activo
+                   ? `<button class="btn btn-outline-danger btn-sm" onclick="darBajaProducto('${p.codigo}')">Baja</button>`
                    : `<button class="btn btn-success btn-sm" onclick="reactivarProducto('${p.codigo}')">Activar</button>`
                }`
             : `<span class="badge">Solo lectura</span>`;
@@ -118,8 +125,8 @@ function renderizarTablaProductos(productos) {
             <td>${p.descripcion}</td>
             <td><span class="badge">${p.categoria}</span></td>
             <td>$${p.precioUnitario.toFixed(2)}</td>
-            <td><strong>${p.stockActual}</strong></td>
-            <td>${p.stockMinimo}</td>
+            <td><strong>${formatearStock(p.stockActual)}</strong></td>
+            <td>${formatearStock(p.stockMinimo)}</td>
             <td>
                 <span class="badge ${p.activo ? 'badge-success' : 'badge-danger'}">
                     ${p.activo ? 'Activo' : 'Inactivo'}
@@ -158,8 +165,8 @@ function editarProducto(codigo) {
     document.getElementById("prod-desc").value = p.descripcion;
     document.getElementById("prod-cat").value = p.categoria;
     document.getElementById("prod-precio").value = p.precioUnitario;
-    document.getElementById("prod-stock-act").value = p.stockActual;
-    document.getElementById("prod-stock-min").value = p.stockMinimo;
+    document.getElementById("prod-stock-act").value = formatearStock(p.stockActual);
+    document.getElementById("prod-stock-min").value = formatearStock(p.stockMinimo);
 
     document.getElementById("modal-producto").style.display = "flex";
 }
@@ -176,8 +183,8 @@ async function guardarProducto(e) {
         descripcion: document.getElementById("prod-desc").value.trim(),
         categoria: document.getElementById("prod-cat").value,
         precioUnitario: parseFloat(document.getElementById("prod-precio").value),
-        stockActual: parseInt(document.getElementById("prod-stock-act").value, 10),
-        stockMinimo: parseInt(document.getElementById("prod-stock-min").value, 10),
+        stockActual: parseFloat(document.getElementById("prod-stock-act").value),
+        stockMinimo: parseFloat(document.getElementById("prod-stock-min").value),
         activo: prodExistente ? prodExistente.activo : true
     };
 

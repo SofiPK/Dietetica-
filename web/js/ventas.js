@@ -1,33 +1,19 @@
 /**
- * DIETÉTICA VIDA NATURAL — MÓDULO DE REGISTRAR VENTA
+ * DIETÉTICA VIDA NATURAL — MÓDULO DE REGISTRAR VENTA (V1)
  */
 
-let carritoActual = [];
-let productoSeleccionadoParaVenta = null;
-let promoSeleccionadaParaVenta = null;
-let listaProductosGlobal = [];
+var carritoActual = [];
+var productoSeleccionadoParaVenta = null;
+var listaProductosGlobal = [];
 
 document.addEventListener("DOMContentLoaded", () => {
     if (!inicializarLayout("ventas")) return;
-    verificarEstadoCajaEnVenta();
     cargarDatalistProductosVenta();
     cargarSelectorClientesVenta();
 });
 
-async function verificarEstadoCajaEnVenta() {
-    try {
-        const res = await fetch("/api/caja/actual");
-        const data = await res.json();
-
-        const bannerCerrada = document.getElementById("venta-caja-cerrada-banner");
-        if (bannerCerrada) {
-            bannerCerrada.style.display = data.abierta ? "none" : "block";
-        }
-        return data;
-    } catch (err) {
-        console.error("Error al consultar estado de caja:", err);
-        return { abierta: false };
-    }
+function formatearCantidad(valor) {
+    return Number(Number(valor || 0).toFixed(3));
 }
 
 async function cargarSelectorClientesVenta() {
@@ -41,7 +27,7 @@ async function cargarSelectorClientesVenta() {
         clientes.forEach(c => {
             const opt = document.createElement("option");
             opt.value = c.id;
-            opt.textContent = `${c.nombre} ${c.apellido} (DNI: ${c.dniCuit})`;
+            opt.textContent = `${c.nombre} ${c.apellido}${c.dniCuit ? ` (DNI: ${c.dniCuit})` : ""}`;
             select.appendChild(opt);
         });
     } catch (err) {
@@ -62,7 +48,7 @@ async function cargarDatalistProductosVenta() {
             .forEach(p => {
                 const option = document.createElement("option");
                 option.value = p.codigo;
-                option.textContent = `${p.descripcion} — $${p.precioUnitario.toFixed(2)} (Stock: ${p.stockActual} u.)`;
+                option.textContent = `${p.descripcion} — $${p.precioUnitario.toFixed(2)} (Stock: ${formatearCantidad(p.stockActual)})`;
                 datalist.appendChild(option);
             });
     } catch (err) {
@@ -81,19 +67,7 @@ function seleccionarDesdeDatalistVenta() {
 
 function limpiarSeleccionProductoVenta() {
     productoSeleccionadoParaVenta = null;
-    promoSeleccionadaParaVenta = null;
     document.getElementById("venta-info-prod").style.display = "none";
-}
-
-function calcularPrecioConPromo(precioUnitario, promo) {
-    if (!promo) return { precioFinal: precioUnitario, descuentoUnitario: 0 };
-    let desc = promo.tipoDescuento === "PORCENTAJE"
-        ? precioUnitario * (promo.valor / 100.0)
-        : promo.valor;
-    if (desc > precioUnitario) desc = precioUnitario;
-    desc = Math.round(desc * 100) / 100;
-    const final = Math.round((precioUnitario - desc) * 100) / 100;
-    return { precioFinal: final, descuentoUnitario: desc };
 }
 
 async function buscarProductoParaVenta(silencioso = false) {
@@ -104,7 +78,6 @@ async function buscarProductoParaVenta(silencioso = false) {
     alerta.style.display = "none";
     infoBox.style.display = "none";
     productoSeleccionadoParaVenta = null;
-    promoSeleccionadaParaVenta = null;
 
     if (!entrada) {
         mostrarAlertaVenta("Ingrese un código o nombre de producto.", "error");
@@ -133,37 +106,15 @@ async function buscarProductoParaVenta(silencioso = false) {
             return null;
         }
 
-        let promo = null;
-        try {
-            const resPromo = await fetch(`/api/promociones/vigente?codigo=${encodeURIComponent(prod.codigo)}`);
-            if (resPromo.ok) {
-                const dataPromo = await resPromo.json();
-                if (dataPromo.tienePromo) promo = dataPromo.promocion;
-            }
-        } catch (e) {}
-
         productoSeleccionadoParaVenta = prod;
-        promoSeleccionadaParaVenta = promo;
-
-        const { precioFinal } = calcularPrecioConPromo(prod.precioUnitario, promo);
 
         document.getElementById("vip-desc").textContent = `${prod.codigo} - ${prod.descripcion}`;
         document.getElementById("vip-cat").textContent = prod.categoria;
         document.getElementById("vip-precio").textContent = prod.precioUnitario.toFixed(2);
-        document.getElementById("vip-precio-final").textContent = precioFinal.toFixed(2);
-
-        const promoBadge = document.getElementById("vip-promo-badge");
-        if (promo) {
-            const etiqueta = promo.tipoDescuento === "PORCENTAJE" ? `${promo.valor}% OFF` : `-$${promo.valor.toFixed(2)}`;
-            promoBadge.textContent = `${promo.nombre} (${etiqueta})`;
-            promoBadge.style.display = "inline-block";
-        } else {
-            promoBadge.style.display = "none";
-        }
 
         const stockBadge = document.getElementById("vip-stock");
-        stockBadge.textContent = `${prod.stockActual} u.`;
-        stockBadge.className = `badge ${prod.stockActual > prod.stockMinimo ? 'badge-success' : 'badge-danger'}`;
+        stockBadge.textContent = `${formatearCantidad(prod.stockActual)}`;
+        stockBadge.className = `badge ${prod.stockActual >= prod.stockMinimo ? 'badge-success' : 'badge-danger'}`;
 
         infoBox.style.display = "block";
         if (!silencioso) {
@@ -189,7 +140,7 @@ async function agregarItemVenta() {
         if (!prod) return;
     }
 
-    const cantidad = parseInt(document.getElementById("venta-cantidad").value, 10);
+    const cantidad = formatearCantidad(parseFloat(document.getElementById("venta-cantidad").value));
     if (isNaN(cantidad) || cantidad <= 0) {
         mostrarAlertaVenta("Ingrese una cantidad válida mayor a cero.", "error");
         return;
@@ -199,30 +150,25 @@ async function agregarItemVenta() {
         .filter(item => item.codigo === prod.codigo)
         .reduce((sum, item) => sum + item.cantidad, 0);
 
-    if (cantidadEnCarrito + cantidad > prod.stockActual) {
+    if (formatearCantidad(cantidadEnCarrito + cantidad) > prod.stockActual) {
         mostrarAlertaVenta(
-            `Stock insuficiente para '${prod.descripcion}'. Disponible: ${prod.stockActual} u. (En carrito: ${cantidadEnCarrito} u.).`,
+            `Stock insuficiente para '${prod.descripcion}'. Disponible: ${formatearCantidad(prod.stockActual)} (En carrito: ${formatearCantidad(cantidadEnCarrito)}).`,
             "error"
         );
         return;
     }
 
-    const { precioFinal, descuentoUnitario } = calcularPrecioConPromo(prod.precioUnitario, promoSeleccionadaParaVenta);
-
     const existente = carritoActual.find(item => item.codigo === prod.codigo);
     if (existente) {
-        existente.cantidad += cantidad;
-        existente.descuentoAplicado = Math.round(existente.cantidad * descuentoUnitario * 100) / 100;
-        existente.subtotal = Math.round(existente.cantidad * precioFinal * 100) / 100;
+        existente.cantidad = formatearCantidad(existente.cantidad + cantidad);
+        existente.subtotal = Math.round(existente.cantidad * prod.precioUnitario * 100) / 100;
     } else {
         carritoActual.push({
             codigo: prod.codigo,
             descripcion: prod.descripcion,
             precioUnitario: prod.precioUnitario,
             cantidad: cantidad,
-            descuentoAplicado: Math.round(cantidad * descuentoUnitario * 100) / 100,
-            subtotal: Math.round(cantidad * precioFinal * 100) / 100,
-            promoNombre: promoSeleccionadaParaVenta ? promoSeleccionadaParaVenta.nombre : null
+            subtotal: Math.round(cantidad * prod.precioUnitario * 100) / 100
         });
     }
 
@@ -232,7 +178,6 @@ async function agregarItemVenta() {
     document.getElementById("venta-cantidad").value = "1";
     document.getElementById("venta-info-prod").style.display = "none";
     productoSeleccionadoParaVenta = null;
-    promoSeleccionadaParaVenta = null;
     document.getElementById("venta-codigo").focus();
 }
 
@@ -241,27 +186,20 @@ function renderizarCarrito() {
     tbody.innerHTML = "";
 
     if (carritoActual.length === 0) {
-        tbody.innerHTML = `<tr class="empty-row"><td colspan="7">No hay productos agregados a la venta.</td></tr>`;
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="6">No hay productos agregados a la venta.</td></tr>`;
         document.getElementById("venta-total").textContent = "$0.00";
-        document.getElementById("venta-resumen-descuento").style.display = "none";
         return;
     }
 
     let total = 0;
-    let totalDescuento = 0;
     carritoActual.forEach((item, index) => {
         total += item.subtotal;
-        totalDescuento += item.descuentoAplicado || 0;
         const tr = document.createElement("tr");
         tr.innerHTML = `
             <td><code>${item.codigo}</code></td>
-            <td>
-                ${item.descripcion}
-                ${item.promoNombre ? `<br><span class="badge badge-warning">${item.promoNombre}</span>` : ""}
-            </td>
+            <td>${item.descripcion}</td>
             <td>$${item.precioUnitario.toFixed(2)}</td>
-            <td>${item.cantidad}</td>
-            <td>${item.descuentoAplicado > 0 ? `<span style="color:var(--warning); font-weight:600;">-$${item.descuentoAplicado.toFixed(2)}</span>` : "-"}</td>
+            <td>${formatearCantidad(item.cantidad)}</td>
             <td><strong>$${item.subtotal.toFixed(2)}</strong></td>
             <td>
                 <button class="btn btn-outline-danger btn-sm" onclick="quitarItemCarrito(${index})">Quitar</button>
@@ -269,14 +207,6 @@ function renderizarCarrito() {
         `;
         tbody.appendChild(tr);
     });
-
-    const resumenDto = document.getElementById("venta-resumen-descuento");
-    if (totalDescuento > 0) {
-        resumenDto.style.display = "flex";
-        document.getElementById("venta-descuento-total").textContent = `-$${totalDescuento.toFixed(2)}`;
-    } else {
-        resumenDto.style.display = "none";
-    }
 
     document.getElementById("venta-total").textContent = `$${total.toFixed(2)}`;
 }
@@ -298,10 +228,8 @@ async function confirmarVentaFinal() {
     const medioPago = document.getElementById("venta-medio-pago").value;
 
     const itemsSnapshot = carritoActual.map(item => ({ ...item }));
-    const descuentoSnapshot = carritoActual.reduce((s, i) => s + (i.descuentoAplicado || 0), 0);
 
     const payload = {
-        usuarioId: usuarioActual.id,
         clienteId: clienteVal ? parseInt(clienteVal, 10) : null,
         medioPago: medioPago,
         detalles: carritoActual.map(item => ({
@@ -327,7 +255,6 @@ async function confirmarVentaFinal() {
                 fecha: new Date().toISOString(),
                 clienteNombre: clienteTexto,
                 medioPago: medioPago,
-                descuentoTotal: descuentoSnapshot,
                 importeTotal: totalCobrado,
                 estado: "CONFIRMADA",
                 operador: `${usuarioActual.nombre} ${usuarioActual.apellido}`,
@@ -346,7 +273,6 @@ async function confirmarVentaFinal() {
             document.getElementById("venta-info-prod").style.display = "none";
             document.getElementById("venta-alerta").style.display = "none";
             cargarDatalistProductosVenta();
-            verificarEstadoCajaEnVenta();
 
             abrirModalRemitoDesdeObjeto(ventaParaRemito);
         } else {
@@ -384,20 +310,12 @@ function abrirModalRemitoDesdeObjeto(venta) {
         tr.innerHTML = `
             <td><code>${d.productoCodigo}</code></td>
             <td>${d.descripcion || "-"}</td>
-            <td>${d.cantidad}</td>
+            <td>${formatearCantidad(d.cantidad)}</td>
             <td>$${precioUnit.toFixed(2)}</td>
             <td><strong>$${(d.subtotal || 0).toFixed(2)}</strong></td>
         `;
         tbody.appendChild(tr);
     });
-
-    const filaDesc = document.getElementById("remito-fila-descuento");
-    if (venta.descuentoTotal && venta.descuentoTotal > 0) {
-        filaDesc.style.display = "block";
-        document.getElementById("remito-descuento").textContent = `-$${venta.descuentoTotal.toFixed(2)}`;
-    } else {
-        filaDesc.style.display = "none";
-    }
 
     document.getElementById("remito-total").textContent = `$${(venta.importeTotal || 0).toFixed(2)}`;
     document.getElementById("modal-remito").style.display = "flex";

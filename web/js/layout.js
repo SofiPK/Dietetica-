@@ -1,31 +1,45 @@
 /**
- * DIETÉTICA VIDA NATURAL — LAYOUT COMPARTIDO, NAVEGACIÓN Y CAMBIO DE CONTRASEÑA
+ * DIETÉTICA VIDA NATURAL — LAYOUT COMPARTIDO, NAVEGACIÓN POR ROL Y CAMBIO DE CONTRASEÑA (V1)
  */
 
 let navegacionEnCurso = false;
 
+// Registro de los listeners DOMContentLoaded de cada pantalla. Como la navegación
+// es sin recarga, los listeners de pantallas anteriores seguirían activos y se
+// volverían a ejecutar en cada cambio de vista; se quitan antes de cargar la nueva.
+const _listenersPantalla = [];
+const _addEventListenerDocumento = document.addEventListener.bind(document);
+document.addEventListener = function (tipo, fn, opciones) {
+    if (tipo === "DOMContentLoaded") _listenersPantalla.push({ fn, opciones });
+    return _addEventListenerDocumento(tipo, fn, opciones);
+};
+function limpiarListenersPantalla() {
+    _listenersPantalla.splice(0).forEach(l => document.removeEventListener("DOMContentLoaded", l.fn, l.opciones));
+}
+
+const SECCIONES_POR_ROL = {
+    ADMIN: ["ventas", "historial-ventas", "productos", "clientes", "stock-bajo", "recaudacion", "usuarios"],
+    GERENTE: ["recaudacion", "stock-bajo"],
+    EMPLEADO: ["ventas", "historial-ventas", "productos", "stock-bajo"]
+};
+
 function inicializarLayout(seccionActiva) {
     usuarioActual = obtenerUsuarioSesion();
-    if (!usuarioActual) {
+    if (!usuarioActual || !usuarioActual.rol) {
+        localStorage.removeItem("vida_natural_user");
         window.location.href = "../index.html";
         return false;
     }
 
-    const esAdmin = usuarioActual.perfil === "ADMINISTRATIVO";
-    const seccionesAdmin = ["ventas", "caja", "historial-ventas", "productos", "clientes", "promociones", "stock-bajo"];
-    const seccionesGerente = ["caja", "historial-ventas", "productos", "clientes", "promociones", "stock-bajo", "recaudacion", "usuarios"];
-
-    if (esAdmin && !seccionesAdmin.includes(seccionActiva)) {
-        window.location.href = "ventas.html";
-        return false;
-    }
-    if (!esAdmin && !seccionesGerente.includes(seccionActiva)) {
-        window.location.href = "recaudacion.html";
+    const rol = usuarioActual.rol;
+    const permitidas = SECCIONES_POR_ROL[rol] || [];
+    if (!permitidas.includes(seccionActiva)) {
+        window.location.href = rol === "GERENTE" ? "recaudacion.html" : "ventas.html";
         return false;
     }
 
     renderizarHeader();
-    renderizarSidebar(seccionActiva, esAdmin);
+    renderizarSidebar(seccionActiva, rol);
     renderizarModalCambiarPassword();
     configurarNavegacionSinRecarga();
 
@@ -43,12 +57,18 @@ function inicializarLayout(seccionActiva) {
     return true;
 }
 
+function obtenerClaseBadgeRol(rol) {
+    if (rol === "ADMIN") return "badge-admin";
+    if (rol === "GERENTE") return "badge-gerente";
+    return "badge-empleado";
+}
+
 function renderizarHeader() {
     const header = document.getElementById("app-header");
     if (!header) return;
 
     const nombreCompleto = `${usuarioActual.nombre} ${usuarioActual.apellido}`;
-    const badgeClass = usuarioActual.perfil === "ADMINISTRATIVO" ? "badge-admin" : "badge-gerente";
+    const badgeClass = obtenerClaseBadgeRol(usuarioActual.rol);
 
     header.className = "app-header";
     header.innerHTML = `
@@ -66,7 +86,7 @@ function renderizarHeader() {
             <div class="user-dropdown-wrapper">
                 <button class="user-dropdown-btn" onclick="toggleUserMenu()">
                     <span id="header-user-name" class="user-name">${nombreCompleto}</span>
-                    <span id="header-user-badge" class="badge ${badgeClass}">${usuarioActual.perfil}</span>
+                    <span id="header-user-badge" class="badge ${badgeClass}">${usuarioActual.rol}</span>
                     <span class="arrow-down">&#9662;</span>
                 </button>
                 <div id="user-dropdown-menu" class="user-dropdown-content" style="display:none;">
@@ -78,21 +98,23 @@ function renderizarHeader() {
     `;
 }
 
-function renderizarSidebar(seccionActiva, esAdmin) {
+function renderizarSidebar(seccionActiva, rol) {
     const sidebar = document.getElementById("app-sidebar");
     if (!sidebar) return;
 
-    const navKeyActiva = (seccionActiva === "stock-bajo") ? "productos" : seccionActiva;
+    const navKeyActiva = seccionActiva;
+    const esAdmin = rol === "ADMIN";
+    const esGerente = rol === "GERENTE";
+    const esEmpleado = rol === "EMPLEADO";
 
     const items = [
-        { id: "ventas", label: "Registrar Venta", href: "ventas.html", visible: esAdmin },
-        { id: "historial-ventas", label: "Historial de Ventas", href: "historial-ventas.html", visible: true },
-        { id: "productos", label: "Inventario de Productos", href: "productos.html", visible: true },
-        { id: "clientes", label: "Clientes", href: "clientes.html", visible: true },
-        { id: "promociones", label: "Promociones y Descuentos", href: "promociones.html", visible: true },
-        { id: "caja", label: "Caja", href: "caja.html", visible: true },
-        { id: "recaudacion", label: "Reporte de Recaudación", href: "recaudacion.html", visible: !esAdmin },
-        { id: "usuarios", label: "Gestión de Usuarios", href: "usuarios.html", visible: !esAdmin }
+        { id: "ventas", label: "Registrar Venta", href: "ventas.html", visible: esAdmin || esEmpleado },
+        { id: "historial-ventas", label: "Historial de Ventas", href: "historial-ventas.html", visible: esAdmin || esEmpleado },
+        { id: "productos", label: "Inventario de Productos", href: "productos.html", visible: esAdmin || esEmpleado },
+        { id: "stock-bajo", label: "Stock crítico", href: "stock-bajo.html", visible: true },
+        { id: "clientes", label: "Clientes", href: "clientes.html", visible: esAdmin },
+        { id: "recaudacion", label: "Reporte de Recaudación", href: "recaudacion.html", visible: esAdmin || esGerente },
+        { id: "usuarios", label: "Gestión de Usuarios", href: "usuarios.html", visible: esAdmin }
     ];
 
     sidebar.className = "sidebar";
@@ -151,7 +173,6 @@ async function cargarVistaEnContenedor(url, actualizarHistorial = true) {
     navegacionEnCurso = true;
 
     try {
-        // 1. Fundido de salida suave únicamente sobre el área central
         mainActual.style.transition = "opacity 0.12s ease";
         mainActual.style.opacity = "0";
 
@@ -175,19 +196,17 @@ async function cargarVistaEnContenedor(url, actualizarHistorial = true) {
             return;
         }
 
-        // 2. Actualizar estado activo del menú lateral sin redibujar el sidebar
         const nombreArchivo = url.split("?")[0].split("/").pop().replace(".html", "");
-        const navKey = (nombreArchivo === "stock-bajo") ? "productos" : nombreArchivo;
+        const navKey = nombreArchivo;
         document.querySelectorAll("#app-sidebar .nav-item").forEach(item => {
             item.classList.toggle("active", item.id === `nav-${navKey}`);
         });
 
-        // 3. Reemplazar el contenido central y eliminar modales huérfanos de la vista anterior
         document.querySelectorAll("body > .modal-backdrop:not(#modal-cambiar-password)").forEach(m => m.remove());
+        limpiarListenersPantalla();
         mainActual.innerHTML = mainNuevo.innerHTML;
         document.title = docNuevo.title || document.title;
 
-        // Agregar los modales propios de la vista nueva (si están fuera de .main-content)
         docNuevo.querySelectorAll("body > .modal-backdrop:not(#modal-cambiar-password)").forEach(modal => {
             document.body.appendChild(modal.cloneNode(true));
         });
@@ -196,7 +215,6 @@ async function cargarVistaEnContenedor(url, actualizarHistorial = true) {
             window.history.pushState({}, "", url);
         }
 
-        // 4. Cargar y ejecutar el script específico de la página destino (ej. js/productos.js)
         const scriptsPagina = Array.from(docNuevo.querySelectorAll("script")).filter(s => {
             const src = s.getAttribute("src") || "";
             return !src.endsWith("api.js") && !src.endsWith("layout.js");
@@ -214,10 +232,8 @@ async function cargarVistaEnContenedor(url, actualizarHistorial = true) {
             }
         }
 
-        // Disparar DOMContentLoaded para módulos que inicializan dentro de ese evento
         document.dispatchEvent(new Event("DOMContentLoaded"));
 
-        // 5. Fundido de entrada suave
         mainActual.scrollTop = 0;
         window.scrollTo(0, 0);
         requestAnimationFrame(() => {
@@ -261,7 +277,7 @@ function renderizarModalCambiarPassword() {
             <div class="info-box" style="margin-bottom: 1rem; font-size: 0.88rem;">
                 <div class="info-grid">
                     <div><strong>Usuario:</strong> <span id="mi-cuenta-username">-</span></div>
-                    <div><strong>Perfil:</strong> <span id="mi-cuenta-perfil">-</span></div>
+                    <div><strong>Rol:</strong> <span id="mi-cuenta-perfil">-</span></div>
                     <div style="grid-column: span 2;"><strong>Nombre y Apellido:</strong> <span id="mi-cuenta-nombre">-</span></div>
                 </div>
             </div>
@@ -300,7 +316,10 @@ function toggleUserMenu() {
     if (menu) menu.style.display = menu.style.display === "none" ? "block" : "none";
 }
 
-function cerrarSesion() {
+async function cerrarSesion() {
+    try {
+        await fetch("/api/logout", { method: "POST" });
+    } catch (e) {}
     localStorage.removeItem("vida_natural_user");
     usuarioActual = null;
     window.location.href = "../index.html";
@@ -312,7 +331,7 @@ function abrirModalCambiarPassword() {
     if (!usuarioActual) return;
 
     document.getElementById("mi-cuenta-username").textContent = usuarioActual.nombreUsuario || "-";
-    document.getElementById("mi-cuenta-perfil").textContent = usuarioActual.perfil || "-";
+    document.getElementById("mi-cuenta-perfil").textContent = usuarioActual.rol || "-";
     document.getElementById("mi-cuenta-nombre").textContent = `${usuarioActual.nombre} ${usuarioActual.apellido}`;
 
     const alerta = document.getElementById("modal-pass-alerta");

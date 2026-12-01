@@ -1,5 +1,6 @@
 /**
- * DIETÉTICA VIDA NATURAL — CONFIGURACIÓN DE API Y SESIÓN
+ * DIETÉTICA VIDA NATURAL — CONFIGURACIÓN DE API Y SESIÓN (V1)
+ * La autenticación y los roles se validan en el servidor mediante la cookie HttpOnly VN_SESSION_ID.
  */
 
 let usuarioActual = null;
@@ -16,16 +17,17 @@ function obtenerUsuarioSesion() {
     }
 }
 
-// Interceptor global de fetch para enviar perfil e ID de usuario en cada petición API
 const fetchOriginal = window.fetch;
-window.fetch = function(url, options = {}) {
-    const user = usuarioActual || obtenerUsuarioSesion();
-    if (typeof url === "string" && url.startsWith("/api/") && user) {
-        options.headers = {
-            ...(options.headers || {}),
-            ...(user.perfil ? { "X-User-Perfil": user.perfil } : {}),
-            ...(user.id ? { "X-User-Id": String(user.id) } : {})
-        };
+window.fetch = async function(url, options = {}) {
+    if (typeof url === "string" && url.startsWith("/api/")) {
+        options.credentials = options.credentials || "same-origin";
     }
-    return fetchOriginal(url, options);
+    const res = await fetchOriginal(url, options);
+    if (typeof url === "string" && url.startsWith("/api/") && url !== "/api/login" && url !== "/api/logout" && res.status === 401) {
+        localStorage.removeItem("vida_natural_user");
+        usuarioActual = null;
+        const enPages = window.location.pathname.includes("/pages/");
+        window.location.href = enPages ? "../index.html" : "index.html";
+    }
+    return res;
 };

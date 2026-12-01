@@ -12,7 +12,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
+import com.vidanatural.extension.HookPostVenta;
+import com.vidanatural.extension.HookPostVentaNoOp;
 import com.vidanatural.model.DetalleVenta;
 import com.vidanatural.model.EstadoVenta;
 import com.vidanatural.model.MedioPago;
@@ -21,115 +24,133 @@ import com.vidanatural.model.Venta;
 
 public class VentaDAO {
 
+    private final HookPostVenta hookPostVenta;
+
+    public VentaDAO() {
+        this(new HookPostVentaNoOp());
+    }
+
+    public VentaDAO(HookPostVenta hookPostVenta) {
+        this.hookPostVenta = (hookPostVenta != null) ? hookPostVenta : new HookPostVentaNoOp();
+    }
+
     /**
-     * Registra una nueva venta con validación de caja abierta, descuento atómico de stock
-     * e impacto automático en movimiento_caja cuando el medio de pago es EFECTIVO.
+     * Registra una nueva venta de forma atómica y concurrente:
+     * 1) Consolida cantidades por código de producto y bloquea filas en orden determinístico (SELECT ... FOR UPDATE).
+     * 2) Verifica estado activo y stock acumulado suficiente.
+     * 3) Inserta venta y detalle_venta y descuenta stock dentro de una misma transacción (commit / rollback).
+     * 4) Ejecuta el hook post-venta extensible (por defecto no-op en V1).
      */
     public boolean registrarVenta(Venta venta) throws Exception {
-        String sqlCajaAbierta = "SELECT id FROM caja WHERE estado = 'ABIERTA' ORDER BY fecha_apertura DESC LIMIT 1 FOR UPDATE";
-        String sqlVenta = "INSERT INTO venta (fecha, importe_total, descuento_total, medio_pago, estado, usuario_id, cliente_id, caja_id) " +
-                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
-        String sqlDetalle = "INSERT INTO detalle_venta (venta_id, producto_codigo, promocion_id, cantidad, precio_unitario, descuento_aplicado, subtotal) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?)";
+        if (venta == null || venta.getDetalles() == null || venta.getDetalles().isEmpty()) {
+            throw new IllegalArgumentException("La venta debe contener al menos un detalle.");
+        }
+
+        // Consolidar cantidades por código de producto en orden alfabético para evitar deadlocks
+        Map<String, Double> cantidadesPorCodigo = new TreeMap<>();
+        for (DetalleVenta detalle : venta.getDetalles()) {
+            if (detalle.getProductoCodigo() == null || detalle.getProductoCodigo().isBlank()) {
+                throw new IllegalArgumentException("Todos los detalles deben tener un código de producto válido.");
+            }
+            if (Double.isNaN(detalle.getCantidad()) || Double.isInfinite(detalle.getCantidad()) || detalle.getCantidad() <= 0.0) {
+                throw new IllegalArgumentException("La cantidad debe ser mayor a cero para el producto " + detalle.getProductoCodigo());
+            }
+            cantidadesPorCodigo.merge(detalle.getProductoCodigo(), detalle.getCantidad(), Double::sum);
+        }
+
+        String sqlVenta = "INSERT INTO venta (fecha, importe_total, medio_pago, estado, usuario_id, cliente_id) " +
+                          "VALUES (?, ?, ?, ?, ?, ?)";
+        String sqlDetalle = "INSERT INTO detalle_venta (venta_id, producto_codigo, cantidad, precio_unitario, subtotal) " +
+                            "VALUES (?, ?, ?, ?, ?)";
         String sqlCheckStock = "SELECT descripcion, stock_actual, activo FROM producto WHERE codigo = ? FOR UPDATE";
-        String sqlDescontarStock = "UPDATE producto SET stock_actual = stock_actual - ? WHERE codigo = ?";
-        String sqlMovCaja = "INSERT INTO movimiento_caja (caja_id, venta_id, usuario_id, tipo, concepto, monto, fecha_hora) " +
-                            "VALUES (?, ?, ?, 'VENTA', ?, ?, ?)";
+        String sqlDescontarStock = "UPDATE producto SET stock_actual = ROUND(stock_actual - ?, 3) WHERE codigo = ?";
 
         Connection conn = null;
         try {
             conn = ConexionBD.getConexion();
             conn.setAutoCommit(false);
 
-            // 1. VERIFICAR QUE EXISTA UNA CAJA ABIERTA
-            int cajaId;
-            try (PreparedStatement stmtCaja = conn.prepareStatement(sqlCajaAbierta);
-                 ResultSet rsCaja = stmtCaja.executeQuery()) {
-                if (!rsCaja.next()) {
-                    throw new Exception("No hay una caja abierta. Abra la caja antes de registrar ventas.");
-                }
-                cajaId = rsCaja.getInt("id");
-                venta.setCajaId(cajaId);
-            }
+            // 1. BLOQUEAR FILAS EN ORDEN DETERMINÍSTICO Y VALIDAR STOCK ACUMULADO
+            for (Map.Entry<String, Double> entry : cantidadesPorCodigo.entrySet()) {
+                String codigoProd = entry.getKey();
+                double cantidadRequerida = entry.getValue();
 
-            // 2. VALIDACIÓN PREVIA DE STOCK PARA CADA PRODUCTO
-            for (DetalleVenta detalle : venta.getDetalles()) {
                 try (PreparedStatement stmtCheck = conn.prepareStatement(sqlCheckStock)) {
-                    stmtCheck.setString(1, detalle.getProductoCodigo());
+                    stmtCheck.setString(1, codigoProd);
                     try (ResultSet rs = stmtCheck.executeQuery()) {
                         if (!rs.next()) {
-                            throw new Exception("El producto con código " + detalle.getProductoCodigo() + " no existe.");
+                            throw new IllegalStateException("El producto con código " + codigoProd + " no existe.");
                         }
+                        String descripcion = rs.getString("descripcion");
                         if (!rs.getBoolean("activo")) {
-                            throw new Exception("El producto '" + rs.getString("descripcion") + "' está dado de baja.");
+                            throw new IllegalStateException("El producto '" + descripcion + "' está dado de baja.");
                         }
-                        int stockActual = rs.getInt("stock_actual");
-                        if (stockActual < detalle.getCantidad()) {
-                            throw new Exception("Stock insuficiente para '" + rs.getString("descripcion") +
-                                                "'. Stock disponible: " + stockActual + ", solicitado: " + detalle.getCantidad());
+                        double stockActual = rs.getDouble("stock_actual");
+                        if (stockActual < cantidadRequerida) {
+                            throw new IllegalStateException("Stock insuficiente para '" + descripcion +
+                                    "'. Stock disponible: " + stockActual + ", solicitado: " + cantidadRequerida);
                         }
                     }
                 }
             }
 
-            // 3. INSERTAR CABECERA DE VENTA
-            int ventaId = 0;
+            // 2. INSERTAR CABECERA DE VENTA
             MedioPago medio = venta.getMedioPago() != null ? venta.getMedioPago() : MedioPago.EFECTIVO;
+            venta.setMedioPago(medio);
+            EstadoVenta estadoConfirmado = EstadoVenta.CONFIRMADA;
+            venta.setEstado(estadoConfirmado);
+            if (venta.getFecha() == null) {
+                venta.setFecha(java.time.LocalDateTime.now());
+            }
+
             try (PreparedStatement stmtVenta = conn.prepareStatement(sqlVenta, Statement.RETURN_GENERATED_KEYS)) {
                 stmtVenta.setTimestamp(1, Timestamp.valueOf(venta.getFecha()));
                 stmtVenta.setDouble(2, venta.getImporteTotal());
-                stmtVenta.setDouble(3, venta.getDescuentoTotal());
-                stmtVenta.setString(4, medio.name());
-                stmtVenta.setString(5, EstadoVenta.CONFIRMADA.name());
-                stmtVenta.setInt(6, venta.getUsuarioId());
-                if (venta.getClienteId() != null) stmtVenta.setInt(7, venta.getClienteId());
-                else stmtVenta.setNull(7, Types.INTEGER);
-                stmtVenta.setInt(8, cajaId);
+                stmtVenta.setString(3, medio.name());
+                stmtVenta.setString(4, estadoConfirmado.name());
+                stmtVenta.setInt(5, venta.getUsuarioId());
+                if (venta.getClienteId() != null) {
+                    stmtVenta.setInt(6, venta.getClienteId());
+                } else {
+                    stmtVenta.setNull(6, Types.INTEGER);
+                }
 
                 stmtVenta.executeUpdate();
                 try (ResultSet rsKeys = stmtVenta.getGeneratedKeys()) {
                     if (rsKeys.next()) {
-                        ventaId = rsKeys.getInt(1);
-                        venta.setId(ventaId);
+                        venta.setId(rsKeys.getInt(1));
                     }
                 }
             }
 
-            // 4. INSERTAR CADA DETALLE Y DESCONTAR STOCK
+            // 3. INSERTAR DETALLES Y DESCONTAR STOCK DE FORMA ATÓMICA
             try (PreparedStatement stmtDetalle = conn.prepareStatement(sqlDetalle);
                  PreparedStatement stmtStock = conn.prepareStatement(sqlDescontarStock)) {
 
                 for (DetalleVenta d : venta.getDetalles()) {
-                    stmtDetalle.setInt(1, ventaId);
+                    stmtDetalle.setInt(1, venta.getId());
                     stmtDetalle.setString(2, d.getProductoCodigo());
-                    if (d.getPromocionId() != null) stmtDetalle.setInt(3, d.getPromocionId());
-                    else stmtDetalle.setNull(3, Types.INTEGER);
-                    stmtDetalle.setInt(4, d.getCantidad());
-                    stmtDetalle.setDouble(5, d.getPrecioUnitario());
-                    stmtDetalle.setDouble(6, d.getDescuentoAplicado());
-                    stmtDetalle.setDouble(7, d.getSubtotal());
+                    stmtDetalle.setDouble(3, d.getCantidad());
+                    stmtDetalle.setDouble(4, d.getPrecioUnitario());
+                    stmtDetalle.setDouble(5, d.getSubtotal());
                     stmtDetalle.executeUpdate();
-
-                    stmtStock.setInt(1, d.getCantidad());
-                    stmtStock.setString(2, d.getProductoCodigo());
-                    stmtStock.executeUpdate();
                 }
-            }
 
-            // 5. SI EL PAGO FUE EN EFECTIVO, REGISTRAR INGRESO EN CAJA
-            if (medio == MedioPago.EFECTIVO && venta.getImporteTotal() > 0) {
-                try (PreparedStatement stmtMov = conn.prepareStatement(sqlMovCaja)) {
-                    stmtMov.setInt(1, cajaId);
-                    stmtMov.setInt(2, ventaId);
-                    stmtMov.setInt(3, venta.getUsuarioId());
-                    stmtMov.setString(4, "Venta #" + ventaId);
-                    stmtMov.setDouble(5, venta.getImporteTotal());
-                    stmtMov.setTimestamp(6, Timestamp.valueOf(venta.getFecha()));
-                    stmtMov.executeUpdate();
+                for (Map.Entry<String, Double> entry : cantidadesPorCodigo.entrySet()) {
+                    stmtStock.setDouble(1, entry.getValue());
+                    stmtStock.setString(2, entry.getKey());
+                    int afectadas = stmtStock.executeUpdate();
+                    if (afectadas == 0) {
+                        throw new SQLException("No se pudo descontar stock para el producto " + entry.getKey());
+                    }
                 }
             }
 
             conn.commit();
+
+            // 4. PUNTO DE EXTENSIÓN POST-VENTA (fuera del núcleo obligatorio de V1)
+            hookPostVenta.ejecutar(venta);
+
             return true;
 
         } catch (Exception e) {
@@ -155,7 +176,7 @@ public class VentaDAO {
 
     public double calcularRecaudado(LocalDate desde, LocalDate hasta) {
         StringBuilder sql = new StringBuilder(
-            "SELECT COALESCE(SUM(importe_total), 0) AS total FROM venta WHERE estado = 'CONFIRMADA' "
+                "SELECT COALESCE(SUM(importe_total), 0) AS total FROM venta WHERE estado = 'CONFIRMADA' "
         );
         if (desde != null) sql.append("AND DATE(fecha) >= ? ");
         if (hasta != null) sql.append("AND DATE(fecha) <= ? ");
@@ -167,7 +188,9 @@ public class VentaDAO {
             if (hasta != null) stmt.setDate(paramIndex++, java.sql.Date.valueOf(hasta));
 
             try (ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) return Math.round(rs.getDouble("total") * 100.0) / 100.0;
+                if (rs.next()) {
+                    return Math.round(rs.getDouble("total") * 100.0) / 100.0;
+                }
             }
         } catch (SQLException e) {
             System.err.println("Error al calcular recaudación: " + e.getMessage());
@@ -175,33 +198,27 @@ public class VentaDAO {
         return 0.0;
     }
 
-    /**
-     * Reporte gerencial completo: total recaudado, descuentos otorgados, cantidad de ventas,
-     * desglose por medio de pago, ranking de productos más vendidos, ventas por categoría,
-     * evolución diaria y productos activos sin rotación en el período.
-     */
     public Map<String, Object> obtenerReporteRecaudacion(LocalDate desde, LocalDate hasta) {
         Map<String, Object> reporte = new HashMap<>();
         String filtroFecha = "";
         if (desde != null) filtroFecha += " AND DATE(v.fecha) >= ? ";
         if (hasta != null) filtroFecha += " AND DATE(v.fecha) <= ? ";
 
-        String sqlTotales = "SELECT COUNT(*) AS cantidad, COALESCE(SUM(v.importe_total), 0) AS total, " +
-                            "COALESCE(SUM(v.descuento_total), 0) AS descuentos " +
+        String sqlTotales = "SELECT COUNT(*) AS cantidad, COALESCE(SUM(v.importe_total), 0) AS total " +
                             "FROM venta v WHERE v.estado = 'CONFIRMADA' " + filtroFecha;
 
         String sqlMedios = "SELECT v.medio_pago, COUNT(*) AS cantidad, COALESCE(SUM(v.importe_total), 0) AS total " +
                            "FROM venta v WHERE v.estado = 'CONFIRMADA' " + filtroFecha +
                            " GROUP BY v.medio_pago";
 
-        String sqlTopProd = "SELECT d.producto_codigo, p.descripcion, SUM(d.cantidad) AS unidades, SUM(d.subtotal) AS recaudado " +
+        String sqlTopProd = "SELECT d.producto_codigo, p.descripcion, COALESCE(SUM(d.cantidad), 0) AS unidades, COALESCE(SUM(d.subtotal), 0) AS recaudado " +
                             "FROM detalle_venta d " +
                             "JOIN venta v ON d.venta_id = v.id " +
                             "JOIN producto p ON d.producto_codigo = p.codigo " +
                             "WHERE v.estado = 'CONFIRMADA' " + filtroFecha +
                             " GROUP BY d.producto_codigo, p.descripcion ORDER BY recaudado DESC LIMIT 5";
 
-        String sqlCategorias = "SELECT p.categoria, SUM(d.cantidad) AS unidades, SUM(d.subtotal) AS recaudado " +
+        String sqlCategorias = "SELECT p.categoria, COALESCE(SUM(d.cantidad), 0) AS unidades, COALESCE(SUM(d.subtotal), 0) AS recaudado " +
                                "FROM detalle_venta d " +
                                "JOIN venta v ON d.venta_id = v.id " +
                                "JOIN producto p ON d.producto_codigo = p.codigo " +
@@ -222,24 +239,20 @@ public class VentaDAO {
                                 ") ORDER BY p.stock_actual DESC, p.descripcion ASC";
 
         try (Connection conn = ConexionBD.getConexion()) {
-            // 1. Totales generales
             try (PreparedStatement stmt = conn.prepareStatement(sqlTotales)) {
                 aplicarParametrosFecha(stmt, desde, hasta);
                 try (ResultSet rs = stmt.executeQuery()) {
                     if (rs.next()) {
                         int cant = rs.getInt("cantidad");
                         double total = Math.round(rs.getDouble("total") * 100.0) / 100.0;
-                        double desc = Math.round(rs.getDouble("descuentos") * 100.0) / 100.0;
                         reporte.put("cantidadVentas", cant);
                         reporte.put("totalRecaudado", total);
-                        reporte.put("totalDescuentos", desc);
                         reporte.put("ticketPromedio", cant > 0 ? Math.round((total / cant) * 100.0) / 100.0 : 0.0);
                     }
                 }
             }
 
-            // 2. Desglose por medio de pago
-            List> porMedioPago = new ArrayList<>();
+            List<Map<String, Object>> porMedioPago = new ArrayList<>();
             try (PreparedStatement stmt = conn.prepareStatement(sqlMedios)) {
                 aplicarParametrosFecha(stmt, desde, hasta);
                 try (ResultSet rs = stmt.executeQuery()) {
@@ -254,8 +267,7 @@ public class VentaDAO {
             }
             reporte.put("porMedioPago", porMedioPago);
 
-            // 3. Top 5 productos
-            List> topProductos = new ArrayList<>();
+            List<Map<String, Object>> topProductos = new ArrayList<>();
             try (PreparedStatement stmt = conn.prepareStatement(sqlTopProd)) {
                 aplicarParametrosFecha(stmt, desde, hasta);
                 try (ResultSet rs = stmt.executeQuery()) {
@@ -263,7 +275,7 @@ public class VentaDAO {
                         Map<String, Object> prod = new HashMap<>();
                         prod.put("codigo", rs.getString("producto_codigo"));
                         prod.put("descripcion", rs.getString("descripcion"));
-                        prod.put("unidades", rs.getInt("unidades"));
+                        prod.put("unidades", Math.round(rs.getDouble("unidades") * 1000.0) / 1000.0);
                         prod.put("recaudado", Math.round(rs.getDouble("recaudado") * 100.0) / 100.0);
                         topProductos.add(prod);
                     }
@@ -271,15 +283,14 @@ public class VentaDAO {
             }
             reporte.put("topProductos", topProductos);
 
-            // 4. Ventas por categoría
-            List> porCategoria = new ArrayList<>();
+            List<Map<String, Object>> porCategoria = new ArrayList<>();
             try (PreparedStatement stmt = conn.prepareStatement(sqlCategorias)) {
                 aplicarParametrosFecha(stmt, desde, hasta);
                 try (ResultSet rs = stmt.executeQuery()) {
                     while (rs.next()) {
                         Map<String, Object> cat = new HashMap<>();
                         cat.put("categoria", rs.getString("categoria"));
-                        cat.put("unidades", rs.getInt("unidades"));
+                        cat.put("unidades", Math.round(rs.getDouble("unidades") * 1000.0) / 1000.0);
                         cat.put("recaudado", Math.round(rs.getDouble("recaudado") * 100.0) / 100.0);
                         porCategoria.add(cat);
                     }
@@ -287,8 +298,7 @@ public class VentaDAO {
             }
             reporte.put("porCategoria", porCategoria);
 
-            // 5. Evolución diaria de ventas
-            List> evolucionDiaria = new ArrayList<>();
+            List<Map<String, Object>> evolucionDiaria = new ArrayList<>();
             try (PreparedStatement stmt = conn.prepareStatement(sqlEvolucion)) {
                 aplicarParametrosFecha(stmt, desde, hasta);
                 try (ResultSet rs = stmt.executeQuery()) {
@@ -303,8 +313,7 @@ public class VentaDAO {
             }
             reporte.put("evolucionDiaria", evolucionDiaria);
 
-            // 6. Productos activos sin rotación en el período
-            List> sinRotacion = new ArrayList<>();
+            List<Map<String, Object>> sinRotacion = new ArrayList<>();
             try (PreparedStatement stmt = conn.prepareStatement(sqlSinRotacion)) {
                 aplicarParametrosFecha(stmt, desde, hasta);
                 try (ResultSet rs = stmt.executeQuery()) {
@@ -313,7 +322,7 @@ public class VentaDAO {
                         prod.put("codigo", rs.getString("codigo"));
                         prod.put("descripcion", rs.getString("descripcion"));
                         prod.put("categoria", rs.getString("categoria"));
-                        prod.put("stockActual", rs.getInt("stock_actual"));
+                        prod.put("stockActual", Math.round(rs.getDouble("stock_actual") * 1000.0) / 1000.0);
                         prod.put("precioUnitario", Math.round(rs.getDouble("precio_unitario") * 100.0) / 100.0);
                         sinRotacion.add(prod);
                     }
@@ -335,12 +344,12 @@ public class VentaDAO {
 
     public List<Venta> listarVentas() {
         List<Venta> lista = new ArrayList<>();
-        String sqlVentas = "SELECT v.id, v.fecha, v.importe_total, v.descuento_total, v.medio_pago, " +
-                           "v.estado, v.usuario_id, v.cliente_id, v.caja_id " +
+        String sqlVentas = "SELECT v.id, v.fecha, v.importe_total, v.medio_pago, " +
+                           "v.estado, v.usuario_id, v.cliente_id " +
                            "FROM venta v ORDER BY v.fecha DESC";
 
-        String sqlDetalles = "SELECT d.id, d.venta_id, d.producto_codigo, d.promocion_id, p.descripcion, " +
-                             "d.cantidad, d.precio_unitario, d.descuento_aplicado, d.subtotal " +
+        String sqlDetalles = "SELECT d.id, d.venta_id, d.producto_codigo, p.descripcion, " +
+                             "d.cantidad, d.precio_unitario, d.subtotal " +
                              "FROM detalle_venta d " +
                              "JOIN producto p ON d.producto_codigo = p.codigo " +
                              "WHERE d.venta_id = ?";
@@ -351,36 +360,30 @@ public class VentaDAO {
 
             while (rsV.next()) {
                 Venta v = new Venta(
-                    rsV.getInt("id"),
-                    rsV.getTimestamp("fecha").toLocalDateTime(),
-                    rsV.getDouble("importe_total"),
-                    EstadoVenta.valueOf(rsV.getString("estado")),
-                    rsV.getInt("usuario_id")
+                        rsV.getInt("id"),
+                        rsV.getTimestamp("fecha").toLocalDateTime(),
+                        rsV.getDouble("importe_total"),
+                        EstadoVenta.valueOf(rsV.getString("estado")),
+                        rsV.getInt("usuario_id")
                 );
-                v.setDescuentoTotal(rsV.getDouble("descuento_total"));
                 String mp = rsV.getString("medio_pago");
                 if (mp != null) v.setMedioPago(MedioPago.valueOf(mp));
 
                 int clienteId = rsV.getInt("cliente_id");
                 if (!rsV.wasNull()) v.setClienteId(clienteId);
-                int cajaId = rsV.getInt("caja_id");
-                if (!rsV.wasNull()) v.setCajaId(cajaId);
 
                 try (PreparedStatement stmtD = conn.prepareStatement(sqlDetalles)) {
                     stmtD.setInt(1, v.getId());
                     try (ResultSet rsD = stmtD.executeQuery()) {
                         while (rsD.next()) {
                             DetalleVenta d = new DetalleVenta(
-                                rsD.getInt("id"),
-                                rsD.getInt("venta_id"),
-                                rsD.getString("producto_codigo"),
-                                rsD.getInt("cantidad"),
-                                rsD.getDouble("subtotal")
+                                    rsD.getInt("id"),
+                                    rsD.getInt("venta_id"),
+                                    rsD.getString("producto_codigo"),
+                                    rsD.getDouble("cantidad"),
+                                    rsD.getDouble("subtotal")
                             );
-                            int promoId = rsD.getInt("promocion_id");
-                            if (!rsD.wasNull()) d.setPromocionId(promoId);
                             d.setPrecioUnitario(rsD.getDouble("precio_unitario"));
-                            d.setDescuentoAplicado(rsD.getDouble("descuento_aplicado"));
 
                             Producto p = new Producto();
                             p.setCodigo(rsD.getString("producto_codigo"));

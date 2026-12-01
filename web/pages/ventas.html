@@ -23,11 +23,6 @@
                         <h2>Registrar Venta</h2>
                     </header>
 
-                    <div id="venta-caja-cerrada-banner" class="alert alert-error" style="display:none;">
-                        <strong>Caja cerrada:</strong> Debe realizar la apertura de caja antes de registrar ventas en el mostrador.
-                        <a href="caja.html" class="btn btn-primary btn-sm" style="margin-left: 0.8rem;">Ir a Caja</a>
-                    </div>
-
                     <div class="grid-venta">
                         <div class="card">
                             <h3 class="card-title">Incorporar Producto a la Venta</h3>
@@ -47,20 +42,18 @@
                             <div id="venta-info-prod" class="info-box" style="display:none;">
                                 <div class="flex-between" style="margin-bottom: 0.4rem;">
                                     <h4 id="vip-desc" style="margin:0;">-</h4>
-                                    <span id="vip-promo-badge" class="badge badge-warning" style="display:none;">Promoción</span>
                                 </div>
                                 <div class="info-grid">
                                     <div><strong>Categoría:</strong> <span id="vip-cat">-</span></div>
-                                    <div><strong>Precio lista:</strong> $<span id="vip-precio">0.00</span></div>
+                                    <div><strong>Precio unitario:</strong> $<span id="vip-precio">0.00</span></div>
                                     <div><strong>Stock disponible:</strong> <span id="vip-stock" class="badge">0</span></div>
-                                    <div><strong>Precio final:</strong> $<span id="vip-precio-final">0.00</span></div>
                                 </div>
                             </div>
 
                             <div class="form-row">
                                 <div class="form-group">
-                                    <label for="venta-cantidad">Cantidad Solicitada</label>
-                                    <input type="number" id="venta-cantidad" min="1" step="1" value="1" onkeydown="if(event.key==='Enter'){ event.preventDefault(); agregarItemVenta(); }">
+                                    <label for="venta-cantidad">Cantidad Solicitada (admite decimales)</label>
+                                    <input type="number" id="venta-cantidad" min="0.001" step="0.001" value="1" onkeydown="if(event.key==='Enter'){ event.preventDefault(); agregarItemVenta(); }">
                                 </div>
                                 <div class="form-group align-end">
                                     <button type="button" class="btn btn-primary" onclick="agregarItemVenta()">Incorporar a la Venta</button>
@@ -81,7 +74,7 @@
                                 <div class="form-group">
                                     <label for="venta-medio-pago">Medio de Pago</label>
                                     <select id="venta-medio-pago">
-                                        <option value="EFECTIVO">Efectivo (Impacta en Caja)</option>
+                                        <option value="EFECTIVO">Efectivo</option>
                                         <option value="TRANSFERENCIA">Transferencia Bancaria</option>
                                         <option value="DEBITO_CREDITO">Tarjeta Débito / Crédito</option>
                                     </select>
@@ -96,20 +89,14 @@
                                             <th>Descripción</th>
                                             <th>Precio</th>
                                             <th>Cant.</th>
-                                            <th>Dto.</th>
                                             <th>Subtotal</th>
                                             <th>Acción</th>
                                         </tr>
                                     </thead>
                                     <tbody id="tbody-carrito">
-                                        <tr class="empty-row"><td colspan="7">No hay productos agregados a la venta.</td></tr>
+                                        <tr class="empty-row"><td colspan="6">No hay productos agregados a la venta.</td></tr>
                                     </tbody>
                                 </table>
-                            </div>
-
-                            <div id="venta-resumen-descuento" class="flex-between" style="display:none; padding-top: 0.8rem; color: var(--warning); font-weight: 600; font-size: 0.9rem;">
-                                <span>Ahorro por Promociones Vigentes:</span>
-                                <span id="venta-descuento-total">-$0.00</span>
                             </div>
 
                             <div class="total-bar">
@@ -167,9 +154,6 @@
                 </div>
 
                 <div style="margin-top: 1rem; border-top: 1px solid #e2e8f0; padding-top: 0.8rem; text-align: right;">
-                    <div id="remito-fila-descuento" style="display:none; font-size: 0.9rem; color: #b45309; margin-bottom: 0.3rem;">
-                        Descuento aplicado: <strong id="remito-descuento">-$0.00</strong>
-                    </div>
                     <div style="font-size: 1.2rem; font-weight: 700;">
                         Total Cobrado: <span id="remito-total">$0.00</span>
                     </div>

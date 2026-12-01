@@ -571,6 +571,7 @@ body {
 
 .badge-admin { background: #e8f5e9; color: #2e7d32; border-color: #c8e6c9; }
 .badge-gerente { background: #fff3e0; color: #e65100; border-color: #ffe0b2; }
+.badge-empleado { background: #e3f2fd; color: #1565c0; border-color: #bbdefb; }
 .badge-success { background: var(--success-light); color: var(--success); border-color: #c8e6c9; }
 .badge-danger { background: var(--danger-light); color: var(--danger); border-color: #ffcdd2; }
 .badge-warning { background: var(--warning-light); color: var(--warning); border-color: #ffe0b2; }
@@ -1131,20 +1132,23 @@ body {
     }
 
     #modal-remito,
-    #remito-imprimible,
-    #remito-imprimible * {
+    #modal-remito * {
         visibility: visible;
     }
 
     #modal-remito {
-        position: fixed;
-        inset: 0;
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: auto;
         background: #ffffff !important;
         padding: 0 !important;
         display: block !important;
+        overflow: visible !important;
     }
 
-    .modal-remito-card {
+    #modal-remito .modal-card {
         box-shadow: none !important;
         border: none !important;
         max-width: 100% !important;

@@ -5,15 +5,16 @@ public class Producto {
     private String descripcion;
     private Categoria categoria;
     private double precioUnitario;
-    private int stockActual;
-    private int stockMinimo;
+    private double stockActual;
+    private double stockMinimo;
     private boolean activo;
 
     public Producto() {
         this.activo = true;
     }
 
-    public Producto(String codigo, String descripcion, Categoria categoria, double precioUnitario, int stockActual, int stockMinimo, boolean activo) {
+    public Producto(String codigo, String descripcion, Categoria categoria, double precioUnitario,
+                    double stockActual, double stockMinimo, boolean activo) {
         this.codigo = codigo;
         this.descripcion = descripcion;
         this.categoria = categoria;
@@ -35,11 +36,11 @@ public class Producto {
     public double getPrecioUnitario() { return precioUnitario; }
     public void setPrecioUnitario(double precioUnitario) { this.precioUnitario = precioUnitario; }
 
-    public int getStockActual() { return stockActual; }
-    public void setStockActual(int stockActual) { this.stockActual = stockActual; }
+    public double getStockActual() { return stockActual; }
+    public void setStockActual(double stockActual) { this.stockActual = stockActual; }
 
-    public int getStockMinimo() { return stockMinimo; }
-    public void setStockMinimo(int stockMinimo) { this.stockMinimo = stockMinimo; }
+    public double getStockMinimo() { return stockMinimo; }
+    public void setStockMinimo(double stockMinimo) { this.stockMinimo = stockMinimo; }
 
     public boolean isActivo() { return activo; }
     public void setActivo(boolean activo) { this.activo = activo; }
@@ -47,29 +48,47 @@ public class Producto {
     /**
      * Regla de Negocio: Verifica si hay stock disponible para vender la cantidad solicitada.
      */
-    public boolean tieneStockSuficiente(int cantidad) {
-        return this.stockActual >= cantidad;
+    public boolean tieneStockSuficiente(double cantidad) {
+        return cantidad > 0.0 && this.stockActual >= cantidad;
     }
 
     /**
-     * Descuenta del stock la cantidad vendida.
+     * Descuenta del stock la cantidad vendida (validando que no quede negativo).
      */
-    public void descontarStock(int cantidad) {
-        this.stockActual -= cantidad;
+    public void descontarStock(double cantidad) {
+        if (cantidad <= 0.0) {
+            throw new IllegalArgumentException("La cantidad a descontar debe ser mayor a cero");
+        }
+        if (this.stockActual < cantidad) {
+            throw new IllegalStateException("Stock insuficiente para descontar " + cantidad + " del producto " + codigo);
+        }
+        double actualizado = this.stockActual - cantidad;
+        this.stockActual = Math.round(actualizado * 1000.0) / 1000.0;
     }
 
     /**
      * Reingresa stock (por ejemplo en cancelaciones).
      */
-    public void incrementarStock(int cantidad) {
-        this.stockActual += cantidad;
+    public void incrementarStock(double cantidad) {
+        if (cantidad <= 0.0) {
+            throw new IllegalArgumentException("La cantidad a incrementar debe ser mayor a cero");
+        }
+        double actualizado = this.stockActual + cantidad;
+        this.stockActual = Math.round(actualizado * 1000.0) / 1000.0;
     }
 
     /**
-     * Regla de Negocio (Requerimiento d / Gerente):
-     * Verifica si el stock actual es inferior o igual al mínimo permitido.
+     * Regla de Negocio (Gerente):
+     * Verifica si el stock actual está por debajo del límite mínimo permitido.
+     */
+    public boolean estaDebajoStockMinimo() {
+        return this.stockActual < this.stockMinimo;
+    }
+
+    /**
+     * Alias compatible con el método anterior.
      */
     public boolean estaBajoStockMinimo() {
-        return this.stockActual <= this.stockMinimo;
+        return estaDebajoStockMinimo();
     }
 }

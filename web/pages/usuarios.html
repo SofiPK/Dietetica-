@@ -20,7 +20,7 @@
             <main class="main-content">
                 <section id="seccion-usuarios">
                     <header class="section-heading flex-between">
-                        <h2>Gestión de Usuarios y Perfiles</h2>
+                        <h2>Gestión de Usuarios y Roles</h2>
                         <button type="button" class="btn btn-primary" onclick="abrirModalUsuario()">+ Registrar Usuario</button>
                     </header>
 
@@ -28,7 +28,7 @@
 
                     <div class="card">
                         <div class="search-bar">
-                            <input type="text" id="filtro-usuarios" placeholder="Buscar por nombre de usuario, nombre, apellido o perfil" oninput="filtrarUsuarios()">
+                            <input type="text" id="filtro-usuarios" placeholder="Buscar por nombre de usuario, nombre, apellido o rol" oninput="filtrarUsuarios()">
                         </div>
 
                         <div class="table-responsive">
@@ -37,7 +37,7 @@
                                     <tr>
                                         <th>Usuario</th>
                                         <th>Nombre y Apellido</th>
-                                        <th>Perfil</th>
+                                        <th>Rol</th>
                                         <th>Estado</th>
                                         <th>Acciones</th>
                                     </tr>
@@ -50,7 +50,7 @@
                     </div>
                 </section>
 
-                <!-- MODAL: REGISTRAR / MODIFICAR USUARIO (SOLO GERENTE) -->
+                <!-- MODAL: REGISTRAR / MODIFICAR USUARIO (SOLO ADMIN) -->
                 <div id="modal-usuario" class="modal-backdrop" style="display:none;">
                     <div class="modal-card">
                         <header class="modal-header">
@@ -62,13 +62,14 @@
                             <div class="form-row">
                                 <div class="form-group">
                                     <label for="usr-username">Nombre de Usuario</label>
-                                    <input type="text" id="usr-username" required placeholder="Ej: admin02">
+                                    <input type="text" id="usr-username" required placeholder="Ej: emp02">
                                 </div>
                                 <div class="form-group">
-                                    <label for="usr-perfil">Perfil de Acceso</label>
-                                    <select id="usr-perfil" required>
-                                        <option value="ADMINISTRATIVO">Administrativo</option>
+                                    <label for="usr-rol">Rol de Acceso</label>
+                                    <select id="usr-rol" required>
+                                        <option value="EMPLEADO">Empleado</option>
                                         <option value="GERENTE">Gerente</option>
+                                        <option value="ADMIN">Admin</option>
                                     </select>
                                 </div>
                             </div>

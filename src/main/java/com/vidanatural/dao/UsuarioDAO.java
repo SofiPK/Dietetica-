@@ -8,23 +8,22 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.vidanatural.model.Perfil;
 import com.vidanatural.model.Usuario;
+import com.vidanatural.security.Rol;
 
 public class UsuarioDAO {
 
     /**
-     * Busca un usuario activo por nombre de usuario y valida sus credenciales.
+     * Busca un usuario activo por nombre de usuario (incluyendo contrasena para validar hash/credencial).
      */
-    public Usuario autenticar(String nombreUsuario, String contrasena) throws SQLException {
-        String sql = "SELECT id, nombre_usuario, nombre, apellido, contrasena, perfil, activo " +
-                     "FROM usuario WHERE nombre_usuario = ? AND contrasena = ? AND activo = 1";
+    public Usuario buscarPorNombreUsuario(String nombreUsuario) throws SQLException {
+        String sql = "SELECT id, nombre_usuario, nombre, apellido, contrasena, rol, activo " +
+                     "FROM usuario WHERE nombre_usuario = ? AND activo = 1";
 
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, nombreUsuario);
-            stmt.setString(2, contrasena);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 if (rs.next()) {
@@ -34,7 +33,7 @@ public class UsuarioDAO {
                         rs.getString("nombre"),
                         rs.getString("apellido"),
                         rs.getString("contrasena"),
-                        Perfil.valueOf(rs.getString("perfil")),
+                        Rol.valueOf(rs.getString("rol")),
                         rs.getBoolean("activo")
                     );
                 }
@@ -44,11 +43,25 @@ public class UsuarioDAO {
     }
 
     /**
+     * Busca un usuario activo por nombre de usuario y valida su contraseña (soporta hash BCrypt o texto plano legado).
+     */
+    public Usuario autenticar(String nombreUsuario, String contrasena) throws SQLException {
+        if (nombreUsuario == null || contrasena == null) {
+            return null;
+        }
+        Usuario usuario = buscarPorNombreUsuario(nombreUsuario.trim());
+        if (usuario != null && usuario.isActivo() && usuario.validarContrasena(contrasena)) {
+            return usuario;
+        }
+        return null;
+    }
+
+    /**
      * Lista todos los usuarios ordenados por apellido y nombre (sin incluir la contraseña).
      */
     public List<Usuario> listarTodos() throws SQLException {
         List<Usuario> lista = new ArrayList<>();
-        String sql = "SELECT id, nombre_usuario, nombre, apellido, perfil, activo " +
+        String sql = "SELECT id, nombre_usuario, nombre, apellido, rol, activo " +
                      "FROM usuario ORDER BY apellido ASC, nombre ASC";
 
         try (Connection conn = ConexionBD.getConexion();
@@ -62,7 +75,7 @@ public class UsuarioDAO {
                     rs.getString("nombre"),
                     rs.getString("apellido"),
                     null,
-                    Perfil.valueOf(rs.getString("perfil")),
+                    Rol.valueOf(rs.getString("rol")),
                     rs.getBoolean("activo")
                 ));
             }
@@ -71,10 +84,10 @@ public class UsuarioDAO {
     }
 
     /**
-     * Busca un usuario por su ID.
+     * Busca un usuario por su ID (incluyendo contrasena para verificaciones internas como cambio de clave).
      */
     public Usuario buscarPorId(int id) throws SQLException {
-        String sql = "SELECT id, nombre_usuario, nombre, apellido, perfil, activo " +
+        String sql = "SELECT id, nombre_usuario, nombre, apellido, contrasena, rol, activo " +
                      "FROM usuario WHERE id = ?";
 
         try (Connection conn = ConexionBD.getConexion();
@@ -88,8 +101,8 @@ public class UsuarioDAO {
                         rs.getString("nombre_usuario"),
                         rs.getString("nombre"),
                         rs.getString("apellido"),
-                        null,
-                        Perfil.valueOf(rs.getString("perfil")),
+                        rs.getString("contrasena"),
+                        Rol.valueOf(rs.getString("rol")),
                         rs.getBoolean("activo")
                     );
                 }
@@ -116,14 +129,17 @@ public class UsuarioDAO {
     }
 
     /**
-     * Cuenta cuántos usuarios con perfil GERENTE están activos.
+     * Cuenta cuántos usuarios con un rol dado están activos.
      */
-    public int contarGerentesActivos() throws SQLException {
-        String sql = "SELECT COUNT(*) FROM usuario WHERE perfil = 'GERENTE' AND activo = 1";
+    public int contarActivosPorRol(Rol rol) throws SQLException {
+        if (rol == null) return 0;
+        String sql = "SELECT COUNT(*) FROM usuario WHERE rol = ? AND activo = 1";
         try (Connection conn = ConexionBD.getConexion();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             ResultSet rs = stmt.executeQuery()) {
-            return rs.next() ? rs.getInt(1) : 0;
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, rol.name());
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
         }
     }
 
@@ -131,7 +147,7 @@ public class UsuarioDAO {
      * Inserta un nuevo usuario activo en la base de datos.
      */
     public Usuario crear(Usuario usuario) throws SQLException {
-        String sql = "INSERT INTO usuario (nombre_usuario, nombre, apellido, contrasena, perfil, activo) " +
+        String sql = "INSERT INTO usuario (nombre_usuario, nombre, apellido, contrasena, rol, activo) " +
                      "VALUES (?, ?, ?, ?, ?, 1)";
 
         try (Connection conn = ConexionBD.getConexion();
@@ -141,7 +157,7 @@ public class UsuarioDAO {
             stmt.setString(2, usuario.getNombre());
             stmt.setString(3, usuario.getApellido());
             stmt.setString(4, usuario.getContrasena());
-            stmt.setString(5, usuario.getPerfil().name());
+            stmt.setString(5, usuario.getRol().name());
             stmt.executeUpdate();
 
             try (ResultSet keys = stmt.getGeneratedKeys()) {
@@ -161,15 +177,15 @@ public class UsuarioDAO {
     public boolean actualizar(Usuario usuario) throws SQLException {
         boolean cambiarClave = usuario.getContrasena() != null && !usuario.getContrasena().trim().isEmpty();
         String sql = cambiarClave
-            ? "UPDATE usuario SET nombre = ?, apellido = ?, perfil = ?, activo = ?, contrasena = ? WHERE id = ?"
-            : "UPDATE usuario SET nombre = ?, apellido = ?, perfil = ?, activo = ? WHERE id = ?";
+            ? "UPDATE usuario SET nombre = ?, apellido = ?, rol = ?, activo = ?, contrasena = ? WHERE id = ?"
+            : "UPDATE usuario SET nombre = ?, apellido = ?, rol = ?, activo = ? WHERE id = ?";
 
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, usuario.getNombre());
             stmt.setString(2, usuario.getApellido());
-            stmt.setString(3, usuario.getPerfil().name());
+            stmt.setString(3, usuario.getRol().name());
             stmt.setBoolean(4, usuario.isActivo());
 
             if (cambiarClave) {
@@ -198,16 +214,15 @@ public class UsuarioDAO {
     }
 
     /**
-     * Permite a un usuario cambiar su propia contraseña verificando primero su contraseña actual.
+     * Actualiza la contraseña ya validada/hasheada de un usuario activo.
      */
-    public boolean cambiarContrasena(int id, String contrasenaActual, String contrasenaNueva) throws SQLException {
-        String sql = "UPDATE usuario SET contrasena = ? WHERE id = ? AND contrasena = ? AND activo = 1";
+    public boolean cambiarContrasena(int id, String nuevaContrasena) throws SQLException {
+        String sql = "UPDATE usuario SET contrasena = ? WHERE id = ? AND activo = 1";
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
-            stmt.setString(1, contrasenaNueva);
+            stmt.setString(1, nuevaContrasena);
             stmt.setInt(2, id);
-            stmt.setString(3, contrasenaActual);
             return stmt.executeUpdate() > 0;
         }
     }

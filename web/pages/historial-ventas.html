@@ -67,11 +67,6 @@
                                             </button>
                                         </th>
                                         <th>
-                                            <button type="button" class="th-filter-btn" id="th-venta-btn-descuentoTotal" onclick="ordenarVentasPor('descuentoTotal')">
-                                                Descuento <span class="th-filter-icon" id="th-venta-icon-descuentoTotal">&#8693;</span>
-                                            </button>
-                                        </th>
-                                        <th>
                                             <button type="button" class="th-filter-btn" id="th-venta-btn-importeTotal" onclick="ordenarVentasPor('importeTotal')">
                                                 Total <span class="th-filter-icon" id="th-venta-icon-importeTotal">&#8693;</span>
                                             </button>
@@ -89,7 +84,7 @@
                                     </tr>
                                 </thead>
                                 <tbody id="tbody-historial-erp">
-                                    <tr><td colspan="8">Cargando ventas...</td></tr>
+                                    <tr><td colspan="7">Cargando ventas...</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -139,9 +134,6 @@
                 </div>
 
                 <div style="margin-top: 1rem; border-top: 1px solid #e2e8f0; padding-top: 0.8rem; text-align: right;">
-                    <div id="remito-fila-descuento" style="display:none; font-size: 0.9rem; color: #b45309; margin-bottom: 0.3rem;">
-                        Descuento aplicado: <strong id="remito-descuento">-$0.00</strong>
-                    </div>
                     <div style="font-size: 1.2rem; font-weight: 700;">
                         Total Cobrado: <span id="remito-total">$0.00</span>
                     </div>

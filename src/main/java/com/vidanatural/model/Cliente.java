@@ -9,12 +9,10 @@ public class Cliente {
     private String apellido;
     private String telefono;
     private String email;
-    private boolean aceptaPromociones;
     private boolean activo;
     private LocalDateTime fechaAlta;
 
     public Cliente() {
-        this.aceptaPromociones = true;
         this.activo = true;
         this.fechaAlta = LocalDateTime.now();
     }
@@ -36,9 +34,6 @@ public class Cliente {
 
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = email; }
-
-    public boolean isAceptaPromociones() { return aceptaPromociones; }
-    public void setAceptaPromociones(boolean aceptaPromociones) { this.aceptaPromociones = aceptaPromociones; }
 
     public boolean isActivo() { return activo; }
     public void setActivo(boolean activo) { this.activo = activo; }

@@ -1,15 +1,19 @@
 /**
- * DIETÉTICA VIDA NATURAL — HISTORIAL DE VENTAS Y REMITOS
+ * DIETÉTICA VIDA NATURAL — HISTORIAL DE VENTAS Y REMITOS (V1)
  */
 
-let listaVentasGlobal = [];
-let ordenVentasColumna = null;
-let ordenVentasAsc = true;
+var listaVentasGlobal = [];
+var ordenVentasColumna = null;
+var ordenVentasAsc = true;
 
 document.addEventListener("DOMContentLoaded", () => {
     if (!inicializarLayout("historial-ventas")) return;
     cargarHistorialVentasERP();
 });
+
+function formatearCantidad(valor) {
+    return Number(Number(valor || 0).toFixed(3));
+}
 
 async function cargarHistorialVentasERP() {
     try {
@@ -33,7 +37,7 @@ function ordenarVentasPor(columna) {
 }
 
 function actualizarIconosOrdenVentas() {
-    const columnas = ["id", "fecha", "articulos", "medioPago", "descuentoTotal", "importeTotal", "estado"];
+    const columnas = ["id", "fecha", "articulos", "medioPago", "importeTotal", "estado"];
     columnas.forEach(col => {
         const btn = document.getElementById(`th-venta-btn-${col}`);
         const icon = document.getElementById(`th-venta-icon-${col}`);
@@ -79,7 +83,7 @@ function aplicarFiltroYOrdenVentas() {
             if (ordenVentasColumna === "articulos") {
                 valA = (a.detalles || []).map(d => d.descripcion || d.productoCodigo || "").join(", ").toLowerCase();
                 valB = (b.detalles || []).map(d => d.descripcion || d.productoCodigo || "").join(", ").toLowerCase();
-            } else if (ordenVentasColumna === "descuentoTotal" || ordenVentasColumna === "importeTotal" || ordenVentasColumna === "id") {
+            } else if (ordenVentasColumna === "importeTotal" || ordenVentasColumna === "id") {
                 valA = Number(a[ordenVentasColumna] || 0);
                 valB = Number(b[ordenVentasColumna] || 0);
             } else {
@@ -101,14 +105,14 @@ function renderizarHistorialVentas(ventas) {
     tbody.innerHTML = "";
 
     if (!ventas || ventas.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="text-center">No se encontraron ventas registradas.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center">No se encontraron ventas registradas.</td></tr>`;
         return;
     }
 
     ventas.forEach(v => {
         const fechaFmt = v.fecha ? v.fecha.replace("T", " ").substring(0, 19) : "-";
         const resumenItems = (v.detalles || [])
-            .map(d => `<code>${d.productoCodigo}</code> ${d.descripcion} (x${d.cantidad})`)
+            .map(d => `<code>${d.productoCodigo}</code> ${d.descripcion} (x${formatearCantidad(d.cantidad)})`)
             .join("<br>");
 
         const tr = document.createElement("tr");
@@ -117,7 +121,6 @@ function renderizarHistorialVentas(ventas) {
             <td>${fechaFmt}</td>
             <td>${resumenItems || "-"}</td>
             <td><span class="badge">${v.medioPago || "EFECTIVO"}</span></td>
-            <td>${v.descuentoTotal > 0 ? `-$${v.descuentoTotal.toFixed(2)}` : "-"}</td>
             <td><strong>$${v.importeTotal.toFixed(2)}</strong></td>
             <td><span class="badge badge-success">${v.estado}</span></td>
             <td>
@@ -157,20 +160,12 @@ function abrirModalRemitoDesdeObjeto(venta) {
         tr.innerHTML = `
             <td><code>${d.productoCodigo}</code></td>
             <td>${d.descripcion || "-"}</td>
-            <td>${d.cantidad}</td>
+            <td>${formatearCantidad(d.cantidad)}</td>
             <td>$${precioUnit.toFixed(2)}</td>
             <td><strong>$${(d.subtotal || 0).toFixed(2)}</strong></td>
         `;
         tbody.appendChild(tr);
     });
-
-    const filaDesc = document.getElementById("remito-fila-descuento");
-    if (venta.descuentoTotal && venta.descuentoTotal > 0) {
-        filaDesc.style.display = "block";
-        document.getElementById("remito-descuento").textContent = `-$${venta.descuentoTotal.toFixed(2)}`;
-    } else {
-        filaDesc.style.display = "none";
-    }
 
     document.getElementById("remito-total").textContent = `$${(venta.importeTotal || 0).toFixed(2)}`;
     document.getElementById("modal-remito").style.display = "flex";

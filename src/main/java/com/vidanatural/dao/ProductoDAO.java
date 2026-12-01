@@ -1,14 +1,14 @@
 package com.vidanatural.dao;
 
-import com.vidanatural.model.Categoria;
-import com.vidanatural.model.Producto;
-
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+
+import com.vidanatural.model.Categoria;
+import com.vidanatural.model.Producto;
 
 public class ProductoDAO {
 
@@ -25,8 +25,8 @@ public class ProductoDAO {
             stmt.setString(2, p.getDescripcion());
             stmt.setString(3, p.getCategoria().name());
             stmt.setDouble(4, p.getPrecioUnitario());
-            stmt.setInt(5, p.getStockActual());
-            stmt.setInt(6, p.getStockMinimo());
+            stmt.setDouble(5, p.getStockActual());
+            stmt.setDouble(6, p.getStockMinimo());
             stmt.setBoolean(7, p.isActivo());
 
             return stmt.executeUpdate() > 0;
@@ -79,12 +79,12 @@ public class ProductoDAO {
     }
 
     /**
-     * d) Reporte de productos con stock actual <= stock mínimo.
+     * d) Reporte de productos con stock actual por debajo del stock mínimo.
      */
     public List<Producto> listarBajoStockMinimo() {
         List<Producto> lista = new ArrayList<>();
         String sql = "SELECT codigo, descripcion, categoria, precio_unitario, stock_actual, stock_minimo, activo " +
-                     "FROM producto WHERE stock_actual <= stock_minimo AND activo = 1 " +
+                     "FROM producto WHERE stock_actual < stock_minimo AND activo = 1 " +
                      "ORDER BY stock_actual ASC";
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql);
@@ -111,8 +111,8 @@ public class ProductoDAO {
             stmt.setString(1, p.getDescripcion());
             stmt.setString(2, p.getCategoria().name());
             stmt.setDouble(3, p.getPrecioUnitario());
-            stmt.setInt(4, p.getStockActual());
-            stmt.setInt(5, p.getStockMinimo());
+            stmt.setDouble(4, p.getStockActual());
+            stmt.setDouble(5, p.getStockMinimo());
             stmt.setBoolean(6, p.isActivo());
             stmt.setString(7, p.getCodigo());
 
@@ -148,8 +148,8 @@ public class ProductoDAO {
             rs.getString("descripcion"),
             Categoria.valueOf(rs.getString("categoria")),
             rs.getDouble("precio_unitario"),
-            rs.getInt("stock_actual"),
-            rs.getInt("stock_minimo"),
+            rs.getDouble("stock_actual"),
+            rs.getDouble("stock_minimo"),
             rs.getBoolean("activo")
         );
     }

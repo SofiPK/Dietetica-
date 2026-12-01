@@ -1,19 +1,19 @@
 /**
- * DIETÉTICA VIDA NATURAL — AUTENTICACIÓN Y RECUPERACIÓN DE CONTRASEÑA
+ * DIETÉTICA VIDA NATURAL — AUTENTICACIÓN Y RECUPERACIÓN DE CONTRASEÑA (V1)
  */
 
 document.addEventListener("DOMContentLoaded", () => {
     const user = obtenerUsuarioSesion();
-    if (user) {
-        redirigirSegunPerfil(user);
+    if (user && user.rol) {
+        redirigirSegunRol(user);
     }
 });
 
-function redirigirSegunPerfil(user) {
-    if (user.perfil === "ADMINISTRATIVO") {
-        window.location.href = "pages/ventas.html";
-    } else {
+function redirigirSegunRol(user) {
+    if (user.rol === "GERENTE") {
         window.location.href = "pages/recaudacion.html";
+    } else {
+        window.location.href = "pages/ventas.html";
     }
 }
 
@@ -36,7 +36,7 @@ async function iniciarSesion(e) {
         if (res.ok && data.id) {
             usuarioActual = data;
             localStorage.setItem("vida_natural_user", JSON.stringify(usuarioActual));
-            redirigirSegunPerfil(usuarioActual);
+            redirigirSegunRol(usuarioActual);
         } else {
             alertBox.textContent = data.error || "Credenciales incorrectas.";
             alertBox.style.display = "block";

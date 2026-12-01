@@ -15,8 +15,8 @@ import com.vidanatural.model.Cliente;
 public class ClienteDAO {
 
     public boolean crear(Cliente cliente) throws SQLException {
-        String sql = "INSERT INTO cliente (dni_cuit, nombre, apellido, telefono, email, acepta_promociones, activo) " +
-                     "VALUES (?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO cliente (dni_cuit, nombre, apellido, telefono, email, activo) " +
+                     "VALUES (?, ?, ?, ?, ?, ?)";
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             if (cliente.getDniCuit() == null || cliente.getDniCuit().isBlank()) {
@@ -28,8 +28,7 @@ public class ClienteDAO {
             stmt.setString(3, cliente.getApellido().trim());
             stmt.setString(4, cliente.getTelefono());
             stmt.setString(5, cliente.getEmail());
-            stmt.setBoolean(6, cliente.isAceptaPromociones());
-            stmt.setBoolean(7, cliente.isActivo());
+            stmt.setBoolean(6, cliente.isActivo());
 
             int filas = stmt.executeUpdate();
             if (filas > 0) {
@@ -44,7 +43,7 @@ public class ClienteDAO {
 
     public boolean actualizar(Cliente cliente) throws SQLException {
         String sql = "UPDATE cliente SET dni_cuit = ?, nombre = ?, apellido = ?, telefono = ?, email = ?, " +
-                     "acepta_promociones = ?, activo = ? WHERE id = ?";
+                     "activo = ? WHERE id = ?";
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             if (cliente.getDniCuit() == null || cliente.getDniCuit().isBlank()) {
@@ -56,9 +55,8 @@ public class ClienteDAO {
             stmt.setString(3, cliente.getApellido().trim());
             stmt.setString(4, cliente.getTelefono());
             stmt.setString(5, cliente.getEmail());
-            stmt.setBoolean(6, cliente.isAceptaPromociones());
-            stmt.setBoolean(7, cliente.isActivo());
-            stmt.setInt(8, cliente.getId());
+            stmt.setBoolean(6, cliente.isActivo());
+            stmt.setInt(7, cliente.getId());
             return stmt.executeUpdate() > 0;
         }
     }
@@ -74,7 +72,7 @@ public class ClienteDAO {
     }
 
     public Cliente buscarPorId(int id) {
-        String sql = "SELECT * FROM cliente WHERE id = ?";
+        String sql = "SELECT id, dni_cuit, nombre, apellido, telefono, email, activo, fecha_alta FROM cliente WHERE id = ?";
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, id);
@@ -90,8 +88,8 @@ public class ClienteDAO {
     public List<Cliente> listarTodos(boolean soloActivos) {
         List<Cliente> lista = new ArrayList<>();
         String sql = soloActivos
-                ? "SELECT * FROM cliente WHERE activo = 1 ORDER BY apellido, nombre"
-                : "SELECT * FROM cliente ORDER BY activo DESC, apellido, nombre";
+                ? "SELECT id, dni_cuit, nombre, apellido, telefono, email, activo, fecha_alta FROM cliente WHERE activo = 1 ORDER BY apellido, nombre"
+                : "SELECT id, dni_cuit, nombre, apellido, telefono, email, activo, fecha_alta FROM cliente ORDER BY activo DESC, apellido, nombre";
         try (Connection conn = ConexionBD.getConexion();
              PreparedStatement stmt = conn.prepareStatement(sql);
              ResultSet rs = stmt.executeQuery()) {
@@ -104,7 +102,7 @@ public class ClienteDAO {
 
     public List<Cliente> buscar(String termino) {
         List<Cliente> lista = new ArrayList<>();
-        String sql = "SELECT * FROM cliente WHERE activo = 1 AND " +
+        String sql = "SELECT id, dni_cuit, nombre, apellido, telefono, email, activo, fecha_alta FROM cliente WHERE activo = 1 AND " +
                      "(nombre LIKE ? OR apellido LIKE ? OR dni_cuit LIKE ? OR email LIKE ?) " +
                      "ORDER BY apellido, nombre";
         String patron = "%" + termino.trim() + "%";
@@ -131,7 +129,6 @@ public class ClienteDAO {
         c.setApellido(rs.getString("apellido"));
         c.setTelefono(rs.getString("telefono"));
         c.setEmail(rs.getString("email"));
-        c.setAceptaPromociones(rs.getBoolean("acepta_promociones"));
         c.setActivo(rs.getBoolean("activo"));
         Timestamp ts = rs.getTimestamp("fecha_alta");
         if (ts != null) c.setFechaAlta(ts.toLocalDateTime());

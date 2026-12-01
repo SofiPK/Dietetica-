@@ -2,7 +2,7 @@
  * DIETÉTICA VIDA NATURAL — MÓDULO DE CAJA (APERTURA, MOVIMIENTOS Y CIERRE)
  */
 
-let cajaActualGlobal = null;
+var cajaActualGlobal = null;
 
 document.addEventListener("DOMContentLoaded", () => {
     if (!inicializarLayout("caja")) return;

@@ -16,73 +16,68 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
-import com.vidanatural.model.Caja;
 import com.vidanatural.model.Categoria;
 import com.vidanatural.model.Cliente;
 import com.vidanatural.model.DetalleVenta;
 import com.vidanatural.model.MedioPago;
-import com.vidanatural.model.MovimientoCaja;
-import com.vidanatural.model.Perfil;
 import com.vidanatural.model.Producto;
-import com.vidanatural.model.Promocion;
-import com.vidanatural.model.TipoDescuento;
-import com.vidanatural.model.TipoMovimientoCaja;
 import com.vidanatural.model.Usuario;
 import com.vidanatural.model.Venta;
-import com.vidanatural.service.GestorCaja;
+import com.vidanatural.security.FiltroAutorizacion;
+import com.vidanatural.security.FiltroAutorizacion.SeguridadException;
+import com.vidanatural.security.Rol;
 import com.vidanatural.service.GestorClientes;
 import com.vidanatural.service.GestorProductos;
-import com.vidanatural.service.GestorPromociones;
 import com.vidanatural.service.GestorUsuarios;
 import com.vidanatural.service.GestorVentas;
 import com.vidanatural.service.SistemaLogin;
 
 /**
  * Servidor Web embebido en Java puro usando com.sun.net.httpserver.
- * No requiere Tomcat ni servidores externos.
+ * Valida sesión e identidad del lado del servidor y aplica RBAC por Rol (ADMIN, GERENTE, EMPLEADO).
  */
 public class ServidorWeb {
 
     private static final int PUERTO = 8080;
     private static final String CARPETA_WEB = "web";
+    private static final String COOKIE_SESION = "VN_SESSION_ID";
 
     private final GestorProductos gestorProductos = new GestorProductos();
     private final GestorVentas gestorVentas = new GestorVentas();
     private final GestorClientes gestorClientes = new GestorClientes();
-    private final GestorPromociones gestorPromociones = new GestorPromociones();
-    private final GestorCaja gestorCaja = new GestorCaja();
     private final GestorUsuarios gestorUsuarios = new GestorUsuarios();
     private final SistemaLogin sistemaLogin = new SistemaLogin();
+    private final FiltroAutorizacion filtroAutorizacion = new FiltroAutorizacion();
 
     public void iniciar() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(PUERTO), 0);
 
-        // 1. Endpoints existentes
+        // 1. Autenticación y usuarios
         server.createContext("/api/login", new LoginHandler());
-        server.createContext("/api/productos", new ProductosHandler());
-        server.createContext("/api/productos/buscar", new BuscarProductoHandler());
-        server.createContext("/api/productos/stock-bajo", new StockBajoHandler());
-        server.createContext("/api/ventas", new VentasHandler());
-        server.createContext("/api/ventas/recaudado", new RecaudadoHandler());
-
-        // 2. Endpoints nuevos: Clientes, Promociones, Caja y Usuarios
-        server.createContext("/api/clientes", new ClientesHandler());
-        server.createContext("/api/clientes/buscar", new BuscarClienteHandler());
-        server.createContext("/api/promociones", new PromocionesHandler());
-        server.createContext("/api/promociones/vigente", new PromocionVigenteHandler());
-        server.createContext("/api/caja/actual", new CajaActualHandler());
-        server.createContext("/api/caja/abrir", new CajaAbrirHandler());
-        server.createContext("/api/caja/movimiento", new CajaMovimientoHandler());
-        server.createContext("/api/caja/cerrar", new CajaCerrarHandler());
-        server.createContext("/api/caja/historial", new CajaHistorialHandler());
+        server.createContext("/api/logout", new LogoutHandler());
         server.createContext("/api/usuarios", new UsuariosHandler());
         server.createContext("/api/usuarios/cambiar-password", new CambiarPasswordHandler());
 
-        // 3. Servir archivos estáticos del frontend (HTML, CSS, JS)
+        // 2. Productos, stock y stock crítico
+        server.createContext("/api/productos", new ProductosHandler());
+        server.createContext("/api/productos/buscar", new BuscarProductoHandler());
+        server.createContext("/api/productos/stock-bajo", new StockBajoHandler());
+        server.createContext("/api/productos/stock-critico", new StockCriticoHandler());
+
+        // 3. Ventas, historial y reporte de ventas realizadas
+        server.createContext("/api/ventas", new VentasHandler());
+        server.createContext("/api/ventas/recaudado", new RecaudadoHandler());
+
+        // 4. Clientes (núcleo activo)
+        server.createContext("/api/clientes", new ClientesHandler());
+        server.createContext("/api/clientes/buscar", new BuscarClienteHandler());
+
+        // 5. Archivos estáticos del frontend (HTML, CSS, JS)
         server.createContext("/", new ArchivosEstaticosHandler());
 
         server.setExecutor(null);
@@ -112,11 +107,17 @@ public class ServidorWeb {
 
             try {
                 Usuario u = sistemaLogin.autenticar(usuario, clave);
-                if (u != null) {
+                if (u != null && u.isActivo() && u.getRol() != null) {
+                    String tokenSesion = UUID.randomUUID().toString();
+                    filtroAutorizacion.registrarSesion(tokenSesion, u);
+                    exchange.getResponseHeaders().add(
+                        "Set-Cookie",
+                        COOKIE_SESION + "=" + tokenSesion + "; HttpOnly; Path=/; SameSite=Strict"
+                    );
                     String resp = String.format(
-                        "{\"id\":%d,\"nombreUsuario\":\"%s\",\"nombre\":\"%s\",\"apellido\":\"%s\",\"perfil\":\"%s\",\"activo\":%b}",
+                        "{\"id\":%d,\"nombreUsuario\":\"%s\",\"nombre\":\"%s\",\"apellido\":\"%s\",\"rol\":\"%s\",\"activo\":%b}",
                         u.getId(), escaparJson(u.getNombreUsuario()), escaparJson(u.getNombre()),
-                        escaparJson(u.getApellido()), u.getPerfil().name(), u.isActivo()
+                        escaparJson(u.getApellido()), u.getRol().name(), u.isActivo()
                     );
                     responderJson(exchange, 200, resp);
                 } else {
@@ -128,14 +129,30 @@ public class ServidorWeb {
         }
     }
 
+    private class LogoutHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                responderJson(exchange, 405, "{\"error\":\"Método no permitido\"}");
+                return;
+            }
+            String token = extraerTokenSesion(exchange);
+            filtroAutorizacion.cerrarSesion(token);
+            exchange.getResponseHeaders().add(
+                "Set-Cookie",
+                COOKIE_SESION + "=; HttpOnly; Path=/; Max-Age=0; SameSite=Strict"
+            );
+            responderJson(exchange, 200, "{\"exito\":true}");
+        }
+    }
+
     private class UsuariosHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolGerente(exchange)) return;
+            Usuario operador = autorizar(exchange, Rol.ADMIN);
+            if (operador == null) return;
 
-            int idOperador = obtenerUserIdHeader(exchange);
             String metodo = exchange.getRequestMethod().toUpperCase();
-
             try {
                 switch (metodo) {
                     case "GET":
@@ -157,7 +174,7 @@ public class ServidorWeb {
 
                     case "PUT":
                         Usuario editado = jsonAUsuario(leerCuerpo(exchange));
-                        gestorUsuarios.actualizarUsuario(editado, idOperador);
+                        gestorUsuarios.actualizarUsuario(editado, operador.getId());
                         responderJson(exchange, 200, "{\"exito\":true}");
                         break;
 
@@ -165,7 +182,7 @@ public class ServidorWeb {
                         Map<String, String> qDel = parseQuery(exchange.getRequestURI().getQuery());
                         int idObjetivo = Integer.parseInt(qDel.get("id"));
                         boolean activar = "true".equalsIgnoreCase(qDel.get("activar"));
-                        gestorUsuarios.cambiarEstadoUsuario(idObjetivo, activar, idOperador);
+                        gestorUsuarios.cambiarEstadoUsuario(idObjetivo, activar, operador.getId());
                         responderJson(exchange, 200, "{\"exito\":true}");
                         break;
 
@@ -183,15 +200,11 @@ public class ServidorWeb {
     private class CambiarPasswordHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
+            Usuario usuarioActual = autorizar(exchange, Rol.ADMIN, Rol.GERENTE, Rol.EMPLEADO);
+            if (usuarioActual == null) return;
+
             if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                 responderJson(exchange, 405, "{\"error\":\"Método no permitido\"}");
-                return;
-            }
-
-            int idUsuario = obtenerUserIdHeader(exchange);
-            if (idUsuario <= 0) {
-                responderJson(exchange, 401, "{\"error\":\"Sesión inválida: vuelva a iniciar sesión\"}");
                 return;
             }
 
@@ -199,7 +212,7 @@ public class ServidorWeb {
                 Map<String, String> body = parseSimpleJson(leerCuerpo(exchange));
                 String actual = body.get("contrasenaActual");
                 String nueva = body.get("contrasenaNueva");
-                gestorUsuarios.cambiarContrasenaPropia(idUsuario, actual, nueva);
+                gestorUsuarios.cambiarContrasenaPropia(usuarioActual.getId(), actual, nueva);
                 responderJson(exchange, 200, "{\"exito\":true,\"mensaje\":\"Contraseña actualizada correctamente\"}");
             } catch (IllegalArgumentException e) {
                 responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
@@ -210,13 +223,13 @@ public class ServidorWeb {
     }
 
     // ============================================================
-    // HANDLERS DE PRODUCTOS
+    // HANDLERS DE PRODUCTOS Y STOCK
     // ============================================================
 
     private class BuscarProductoHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdmin(exchange)) return;
+            if (autorizar(exchange, Rol.ADMIN, Rol.EMPLEADO) == null) return;
 
             Map<String, String> query = parseQuery(exchange.getRequestURI().getQuery());
             String codigo = query.get("codigo");
@@ -232,21 +245,18 @@ public class ServidorWeb {
     private class ProductosHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdmin(exchange)) return;
-
             String metodo = exchange.getRequestMethod().toUpperCase();
-            switch (metodo) {
-                case "GET":
-                    List<Producto> lista = gestorProductos.listarTodos();
-                    StringBuilder sb = new StringBuilder("[");
-                    for (int i = 0; i < lista.size(); i++) {
-                        sb.append(productoAJson(lista.get(i)));
-                        if (i < lista.size() - 1) sb.append(",");
-                    }
-                    sb.append("]");
-                    responderJson(exchange, 200, sb.toString());
-                    break;
+            if ("GET".equals(metodo)) {
+                // ADMIN y EMPLEADO pueden consultar stock; GERENTE consulta productos bajo stock mínimo en su endpoint específico
+                if (autorizar(exchange, Rol.ADMIN, Rol.EMPLEADO) == null) return;
+                responderJson(exchange, 200, productosAJson(gestorProductos.listarTodos()));
+                return;
+            }
 
+            // Crear, editar o dar de baja productos: exclusivo ADMIN
+            if (autorizar(exchange, Rol.ADMIN) == null) return;
+
+            switch (metodo) {
                 case "POST":
                     try {
                         Producto nuevo = jsonAProducto(leerCuerpo(exchange));
@@ -283,29 +293,34 @@ public class ServidorWeb {
     private class StockBajoHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
+            // GERENTE (y ADMIN) consultan productos debajo del límite permitido en stock
+            if (autorizar(exchange, Rol.ADMIN, Rol.GERENTE) == null) return;
+            responderJson(exchange, 200, productosAJson(gestorProductos.listarStockBajo()));
+        }
+    }
 
-            List<Producto> lista = gestorProductos.listarStockBajo();
-            StringBuilder sb = new StringBuilder("[");
-            for (int i = 0; i < lista.size(); i++) {
-                sb.append(productoAJson(lista.get(i)));
-                if (i < lista.size() - 1) sb.append(",");
-            }
-            sb.append("]");
-            responderJson(exchange, 200, sb.toString());
+    private class StockCriticoHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            // EMPLEADO (y ADMIN) consultan stock crítico
+            if (autorizar(exchange, Rol.ADMIN, Rol.EMPLEADO) == null) return;
+            responderJson(exchange, 200, productosAJson(gestorProductos.listarStockCritico()));
         }
     }
 
     // ============================================================
-    // HANDLERS DE VENTAS Y REPORTES DE RECAUDACIÓN
+    // HANDLERS DE VENTAS E HISTORIAL / REPORTE DE VENTAS
     // ============================================================
 
     private class VentasHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
+            String metodo = exchange.getRequestMethod().toUpperCase();
 
-            if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            if ("GET".equals(metodo)) {
+                // Historial de ventas: EMPLEADO y ADMIN
+                if (autorizar(exchange, Rol.ADMIN, Rol.EMPLEADO) == null) return;
+
                 List<Venta> ventas = gestorVentas.listarVentas();
                 StringBuilder sb = new StringBuilder("[");
                 for (int i = 0; i < ventas.size(); i++) {
@@ -317,15 +332,19 @@ public class ServidorWeb {
                 return;
             }
 
-            if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                if (!verificarRolAdmin(exchange)) return;
+            if ("POST".equals(metodo)) {
+                // Registrar venta: EMPLEADO y ADMIN; usuarioId siempre tomado de la sesión autenticada en servidor
+                Usuario usuarioAutenticado = autorizar(exchange, Rol.ADMIN, Rol.EMPLEADO);
+                if (usuarioAutenticado == null) return;
+
                 try {
                     String body = leerCuerpo(exchange);
                     Venta venta = parseVentaJson(body);
+                    venta.setUsuarioId(usuarioAutenticado.getId());
                     boolean exito = gestorVentas.registrarVenta(venta);
                     responderJson(exchange, 200, String.format(Locale.US,
-                        "{\"exito\":%b,\"ventaId\":%d,\"importeTotal\":%.2f,\"descuentoTotal\":%.2f}",
-                        exito, venta.getId(), venta.getImporteTotal(), venta.getDescuentoTotal()
+                        "{\"exito\":%b,\"ventaId\":%d,\"importeTotal\":%.2f}",
+                        exito, venta.getId(), venta.getImporteTotal()
                     ));
                 } catch (Exception e) {
                     responderJson(exchange, 400, "{\"exito\":false,\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
@@ -340,109 +359,61 @@ public class ServidorWeb {
     private class RecaudadoHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolGerente(exchange)) return;
+            // Ver cuánto se vendió: GERENTE y ADMIN
+            if (autorizar(exchange, Rol.ADMIN, Rol.GERENTE) == null) return;
 
-            Map<String, String> query = parseQuery(exchange.getRequestURI().getQuery());
-            String desdeStr = query.get("desde");
-            String hastaStr = query.get("hasta");
+            try {
+                Map<String, String> query = parseQuery(exchange.getRequestURI().getQuery());
+                String desdeStr = query.get("desde");
+                String hastaStr = query.get("hasta");
 
-            LocalDate desde = (desdeStr != null && !desdeStr.isEmpty()) ? LocalDate.parse(desdeStr) : null;
-            LocalDate hasta = (hastaStr != null && !hastaStr.isEmpty()) ? LocalDate.parse(hastaStr) : null;
+                LocalDate desde = (desdeStr != null && !desdeStr.isEmpty()) ? LocalDate.parse(desdeStr) : null;
+                LocalDate hasta = (hastaStr != null && !hastaStr.isEmpty()) ? LocalDate.parse(hastaStr) : null;
 
-            Map<String, Object> rep = gestorVentas.obtenerReporteRecaudacion(desde, hasta);
-            double total = rep.containsKey("totalRecaudado") ? (double) rep.get("totalRecaudado") : 0.0;
-            double descuentos = rep.containsKey("totalDescuentos") ? (double) rep.get("totalDescuentos") : 0.0;
-            int cantidad = rep.containsKey("cantidadVentas") ? (int) rep.get("cantidadVentas") : 0;
-            double ticketProm = rep.containsKey("ticketPromedio") ? (double) rep.get("ticketPromedio") : 0.0;
+                Map<String, Object> rep = gestorVentas.obtenerReporteRecaudacion(desde, hasta);
+                double total = rep.containsKey("totalRecaudado") ? ((Number) rep.get("totalRecaudado")).doubleValue() : 0.0;
+                int cantidad = rep.containsKey("cantidadVentas") ? ((Number) rep.get("cantidadVentas")).intValue() : 0;
+                double ticketProm = rep.containsKey("ticketPromedio") ? ((Number) rep.get("ticketPromedio")).doubleValue() : 0.0;
 
-            StringBuilder json = new StringBuilder();
-            json.append(String.format(Locale.US,
-                "{\"recaudado\":%.2f,\"totalRecaudado\":%.2f,\"totalDescuentos\":%.2f,\"cantidadVentas\":%d,\"ticketPromedio\":%.2f,",
-                total, total, descuentos, cantidad, ticketProm
-            ));
-
-            // Desglose por medio de pago
-            json.append("\"porMedioPago\":[");
-            @SuppressWarnings("unchecked")
-            List> medios = (List>) rep.getOrDefault("porMedioPago", new ArrayList<>());
-            for (int i = 0; i < medios.size(); i++) {
-                Map<String, Object> m = medios.get(i);
+                StringBuilder json = new StringBuilder();
                 json.append(String.format(Locale.US,
-                    "{\"medioPago\":\"%s\",\"cantidad\":%d,\"total\":%.2f}",
-                    m.get("medioPago"), (int) m.get("cantidad"), (double) m.get("total")
+                    "{\"recaudado\":%.2f,\"totalRecaudado\":%.2f,\"cantidadVentas\":%d,\"ticketPromedio\":%.2f,",
+                    total, total, cantidad, ticketProm
                 ));
-                if (i < medios.size() - 1) json.append(",");
-            }
-            json.append("],");
 
-            // Top productos
-            json.append("\"topProductos\":[");
-            @SuppressWarnings("unchecked")
-            List> tops = (List>) rep.getOrDefault("topProductos", new ArrayList<>());
-            for (int i = 0; i < tops.size(); i++) {
-                Map<String, Object> t = tops.get(i);
-                json.append(String.format(Locale.US,
-                    "{\"codigo\":\"%s\",\"descripcion\":\"%s\",\"unidades\":%d,\"recaudado\":%.2f}",
-                    escaparJson((String) t.get("codigo")),
-                    escaparJson((String) t.get("descripcion")),
-                    (int) t.get("unidades"),
-                    (double) t.get("recaudado")
-                ));
-                if (i < tops.size() - 1) json.append(",");
-            }
-            json.append("],");
+                json.append("\"porMedioPago\":[");
+                List<Map<String, Object>> medios = obtenerLista(rep, "porMedioPago");
+                for (int i = 0; i < medios.size(); i++) {
+                    Map<String, Object> m = medios.get(i);
+                    json.append(String.format(Locale.US,
+                        "{\"medioPago\":\"%s\",\"cantidad\":%d,\"total\":%.2f}",
+                        escaparJson(String.valueOf(m.get("medioPago"))),
+                        ((Number) m.get("cantidad")).intValue(),
+                        ((Number) m.get("total")).doubleValue()
+                    ));
+                    if (i < medios.size() - 1) json.append(",");
+                }
+                json.append("],");
 
-            // Ventas por categoría
-            json.append("\"porCategoria\":[");
-            @SuppressWarnings("unchecked")
-            List> categorias = (List>) rep.getOrDefault("porCategoria", new ArrayList<>());
-            for (int i = 0; i < categorias.size(); i++) {
-                Map<String, Object> c = categorias.get(i);
-                json.append(String.format(Locale.US,
-                    "{\"categoria\":\"%s\",\"unidades\":%d,\"recaudado\":%.2f}",
-                    escaparJson((String) c.get("categoria")),
-                    (int) c.get("unidades"),
-                    (double) c.get("recaudado")
-                ));
-                if (i < categorias.size() - 1) json.append(",");
-            }
-            json.append("],");
+                json.append("\"topProductos\":[");
+                List<Map<String, Object>> tops = obtenerLista(rep, "topProductos");
+                for (int i = 0; i < tops.size(); i++) {
+                    Map<String, Object> t = tops.get(i);
+                    json.append(String.format(Locale.US,
+                        "{\"codigo\":\"%s\",\"descripcion\":\"%s\",\"unidades\":%.3f,\"recaudado\":%.2f}",
+                        escaparJson((String) t.get("codigo")),
+                        escaparJson((String) t.get("descripcion")),
+                        ((Number) t.get("unidades")).doubleValue(),
+                        ((Number) t.get("recaudado")).doubleValue()
+                    ));
+                    if (i < tops.size() - 1) json.append(",");
+                }
+                json.append("]}");
 
-            // Evolución diaria de ventas
-            json.append("\"evolucionDiaria\":[");
-            @SuppressWarnings("unchecked")
-            List> evolucion = (List>) rep.getOrDefault("evolucionDiaria", new ArrayList<>());
-            for (int i = 0; i < evolucion.size(); i++) {
-                Map<String, Object> d = evolucion.get(i);
-                json.append(String.format(Locale.US,
-                    "{\"fecha\":\"%s\",\"cantidad\":%d,\"total\":%.2f}",
-                    escaparJson((String) d.get("fecha")),
-                    (int) d.get("cantidad"),
-                    (double) d.get("total")
-                ));
-                if (i < evolucion.size() - 1) json.append(",");
+                responderJson(exchange, 200, json.toString());
+            } catch (Exception e) {
+                responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
             }
-            json.append("],");
-
-            // Productos activos sin rotación
-            json.append("\"sinRotacion\":[");
-            @SuppressWarnings("unchecked")
-            List> sinRot = (List>) rep.getOrDefault("sinRotacion", new ArrayList<>());
-            for (int i = 0; i < sinRot.size(); i++) {
-                Map<String, Object> p = sinRot.get(i);
-                json.append(String.format(Locale.US,
-                    "{\"codigo\":\"%s\",\"descripcion\":\"%s\",\"categoria\":\"%s\",\"stockActual\":%d,\"precioUnitario\":%.2f}",
-                    escaparJson((String) p.get("codigo")),
-                    escaparJson((String) p.get("descripcion")),
-                    escaparJson((String) p.get("categoria")),
-                    (int) p.get("stockActual"),
-                    (double) p.get("precioUnitario")
-                ));
-                if (i < sinRot.size() - 1) json.append(",");
-            }
-            json.append("]}");
-
-            responderJson(exchange, 200, json.toString());
         }
     }
 
@@ -453,7 +424,7 @@ public class ServidorWeb {
     private class BuscarClienteHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
+            if (autorizar(exchange, Rol.ADMIN, Rol.EMPLEADO) == null) return;
 
             Map<String, String> query = parseQuery(exchange.getRequestURI().getQuery());
             String q = query.getOrDefault("q", "");
@@ -465,7 +436,7 @@ public class ServidorWeb {
     private class ClientesHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
+            if (autorizar(exchange, Rol.ADMIN) == null) return;
 
             String metodo = exchange.getRequestMethod().toUpperCase();
             switch (metodo) {
@@ -476,7 +447,6 @@ public class ServidorWeb {
                     break;
 
                 case "POST":
-                    if (!verificarRolAdmin(exchange)) return;
                     try {
                         Cliente nuevo = jsonACliente(leerCuerpo(exchange));
                         gestorClientes.registrar(nuevo);
@@ -487,7 +457,6 @@ public class ServidorWeb {
                     break;
 
                 case "PUT":
-                    if (!verificarRolAdmin(exchange)) return;
                     try {
                         Cliente editado = jsonACliente(leerCuerpo(exchange));
                         boolean ok = gestorClientes.actualizar(editado);
@@ -498,7 +467,6 @@ public class ServidorWeb {
                     break;
 
                 case "DELETE":
-                    if (!verificarRolAdmin(exchange)) return;
                     try {
                         Map<String, String> qDel = parseQuery(exchange.getRequestURI().getQuery());
                         int id = Integer.parseInt(qDel.get("id"));
@@ -516,188 +484,6 @@ public class ServidorWeb {
     }
 
     // ============================================================
-    // HANDLERS DE PROMOCIONES
-    // ============================================================
-
-    private class PromocionVigenteHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
-
-            Map<String, String> query = parseQuery(exchange.getRequestURI().getQuery());
-            String codigo = query.get("codigo");
-            Promocion p = gestorPromociones.obtenerVigenteParaProducto(codigo);
-            if (p != null) {
-                responderJson(exchange, 200, "{\"tienePromo\":true,\"promocion\":" + promocionAJson(p) + "}");
-            } else {
-                responderJson(exchange, 200, "{\"tienePromo\":false}");
-            }
-        }
-    }
-
-    private class PromocionesHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
-
-            String metodo = exchange.getRequestMethod().toUpperCase();
-            switch (metodo) {
-                case "GET":
-                    List<Promocion> lista = gestorPromociones.listarTodas();
-                    StringBuilder sb = new StringBuilder("[");
-                    for (int i = 0; i < lista.size(); i++) {
-                        sb.append(promocionAJson(lista.get(i)));
-                        if (i < lista.size() - 1) sb.append(",");
-                    }
-                    sb.append("]");
-                    responderJson(exchange, 200, sb.toString());
-                    break;
-
-                case "POST":
-                    if (!verificarRolAdmin(exchange)) return;
-                    try {
-                        Promocion nueva = jsonAPromocion(leerCuerpo(exchange));
-                        gestorPromociones.crear(nueva);
-                        responderJson(exchange, 200, "{\"exito\":true,\"promocion\":" + promocionAJson(nueva) + "}");
-                    } catch (Exception e) {
-                        responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
-                    }
-                    break;
-
-                case "PUT":
-                    if (!verificarRolAdmin(exchange)) return;
-                    try {
-                        Promocion editada = jsonAPromocion(leerCuerpo(exchange));
-                        boolean ok = gestorPromociones.actualizar(editada);
-                        responderJson(exchange, ok ? 200 : 400, "{\"exito\":" + ok + "}");
-                    } catch (Exception e) {
-                        responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
-                    }
-                    break;
-
-                case "DELETE":
-                    if (!verificarRolAdmin(exchange)) return;
-                    try {
-                        Map<String, String> qDel = parseQuery(exchange.getRequestURI().getQuery());
-                        int id = Integer.parseInt(qDel.get("id"));
-                        boolean ok = gestorPromociones.cambiarEstado(id, false);
-                        responderJson(exchange, ok ? 200 : 400, "{\"exito\":" + ok + "}");
-                    } catch (Exception e) {
-                        responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
-                    }
-                    break;
-
-                default:
-                    responderJson(exchange, 405, "{\"error\":\"Método no permitido\"}");
-            }
-        }
-    }
-
-    // ============================================================
-    // HANDLERS DE CAJA
-    // ============================================================
-
-    private class CajaActualHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
-
-            Caja abierta = gestorCaja.obtenerCajaAbierta();
-            if (abierta == null) {
-                responderJson(exchange, 200, "{\"abierta\":false}");
-            } else {
-                responderJson(exchange, 200, "{\"abierta\":true,\"caja\":" + cajaAJson(abierta) + "}");
-            }
-        }
-    }
-
-    private class CajaAbrirHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdmin(exchange)) return;
-            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                responderJson(exchange, 405, "{\"error\":\"Método no permitido\"}");
-                return;
-            }
-            try {
-                Map<String, String> m = parseSimpleJson(leerCuerpo(exchange));
-                int usuarioId = Integer.parseInt(m.get("usuarioId"));
-                double montoInicial = Double.parseDouble(m.get("montoInicial"));
-                String obs = m.getOrDefault("observaciones", "Apertura de turno");
-                Caja caja = gestorCaja.abrirCaja(usuarioId, montoInicial, obs);
-                responderJson(exchange, 200, "{\"exito\":true,\"caja\":" + cajaAJson(caja) + "}");
-            } catch (Exception e) {
-                responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
-            }
-        }
-    }
-
-    private class CajaMovimientoHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdmin(exchange)) return;
-            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                responderJson(exchange, 405, "{\"error\":\"Método no permitido\"}");
-                return;
-            }
-            try {
-                Map<String, String> m = parseSimpleJson(leerCuerpo(exchange));
-                int usuarioId = Integer.parseInt(m.get("usuarioId"));
-                TipoMovimientoCaja tipo = TipoMovimientoCaja.valueOf(m.get("tipo").toUpperCase());
-                String concepto = m.get("concepto");
-                double monto = Double.parseDouble(m.get("monto"));
-                Caja actualizada = gestorCaja.registrarMovimientoManual(usuarioId, tipo, concepto, monto);
-                responderJson(exchange, 200, "{\"exito\":true,\"caja\":" + cajaAJson(actualizada) + "}");
-            } catch (Exception e) {
-                responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
-            }
-        }
-    }
-
-    private class CajaCerrarHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdmin(exchange)) return;
-            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                responderJson(exchange, 405, "{\"error\":\"Método no permitido\"}");
-                return;
-            }
-            try {
-                Map<String, String> m = parseSimpleJson(leerCuerpo(exchange));
-                int usuarioId = Integer.parseInt(m.get("usuarioId"));
-                double montoReal = Double.parseDouble(m.get("montoFinalReal"));
-                String obs = m.get("observaciones");
-                Caja cerrada = gestorCaja.cerrarCaja(usuarioId, montoReal, obs);
-                responderJson(exchange, 200, "{\"exito\":true,\"caja\":" + cajaAJson(cerrada) + "}");
-            } catch (Exception e) {
-                responderJson(exchange, 400, "{\"error\":\"" + escaparJson(e.getMessage()) + "\"}");
-            }
-        }
-    }
-
-    private class CajaHistorialHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if (!verificarRolAdminOGerente(exchange)) return;
-
-            Map<String, String> query = parseQuery(exchange.getRequestURI().getQuery());
-            String desdeStr = query.get("desde");
-            String hastaStr = query.get("hasta");
-            LocalDate desde = (desdeStr != null && !desdeStr.isEmpty()) ? LocalDate.parse(desdeStr) : null;
-            LocalDate hasta = (hastaStr != null && !hastaStr.isEmpty()) ? LocalDate.parse(hastaStr) : null;
-
-            List<Caja> cierres = gestorCaja.listarHistorialCierres(desde, hasta);
-            StringBuilder sb = new StringBuilder("[");
-            for (int i = 0; i < cierres.size(); i++) {
-                sb.append(cajaAJson(cierres.get(i)));
-                if (i < cierres.size() - 1) sb.append(",");
-            }
-            sb.append("]");
-            responderJson(exchange, 200, sb.toString());
-        }
-    }
-
-    // ============================================================
     // ARCHIVOS ESTÁTICOS
     // ============================================================
 
@@ -709,9 +495,11 @@ public class ServidorWeb {
 
             Path archivo = Paths.get(CARPETA_WEB, path.substring(1));
             if (!Files.exists(archivo) || Files.isDirectory(archivo)) {
-                String resp = "404 - Archivo no encontrado";
-                exchange.sendResponseHeaders(404, resp.length());
-                try (OutputStream os = exchange.getResponseBody()) { os.write(resp.getBytes()); }
+                byte[] resp = "404 - Archivo no encontrado".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(404, resp.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(resp);
+                }
                 return;
             }
 
@@ -735,41 +523,33 @@ public class ServidorWeb {
     // UTILIDADES DE SEGURIDAD, SERIALIZACIÓN Y PARSEO JSON
     // ============================================================
 
-    private int obtenerUserIdHeader(HttpExchange exchange) {
-        String idHeader = exchange.getRequestHeaders().getFirst("X-User-Id");
-        if (idHeader == null || idHeader.trim().isEmpty()) return 0;
+    private Usuario autorizar(HttpExchange exchange, Rol... rolesPermitidos) throws IOException {
         try {
-            return Integer.parseInt(idHeader.trim());
-        } catch (NumberFormatException e) {
-            return 0;
+            String token = extraerTokenSesion(exchange);
+            Usuario usuario = filtroAutorizacion.resolverSesion(token);
+            filtroAutorizacion.exigirRoles(usuario, rolesPermitidos);
+            return usuario;
+        } catch (SeguridadException ex) {
+            responderJson(exchange, ex.getCodigoHttp(), "{\"error\":\"" + escaparJson(ex.getMessage()) + "\"}");
+            return null;
         }
     }
 
-    private boolean verificarRolAdmin(HttpExchange exchange) throws IOException {
-        String perfil = exchange.getRequestHeaders().getFirst("X-User-Perfil");
-        if (!"ADMINISTRATIVO".equalsIgnoreCase(perfil)) {
-            responderJson(exchange, 403, "{\"error\":\"Acceso denegado: acción exclusiva del perfil Administrativo\"}");
-            return false;
+    private String extraerTokenSesion(HttpExchange exchange) {
+        String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");
+        if (cookieHeader != null && !cookieHeader.isBlank()) {
+            for (String parte : cookieHeader.split(";")) {
+                String[] kv = parte.trim().split("=", 2);
+                if (kv.length == 2 && COOKIE_SESION.equals(kv[0].trim())) {
+                    return kv[1].trim();
+                }
+            }
         }
-        return true;
-    }
-
-    private boolean verificarRolGerente(HttpExchange exchange) throws IOException {
-        String perfil = exchange.getRequestHeaders().getFirst("X-User-Perfil");
-        if (!"GERENTE".equalsIgnoreCase(perfil)) {
-            responderJson(exchange, 403, "{\"error\":\"Acceso denegado: acción exclusiva del perfil Gerente\"}");
-            return false;
+        String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            return authHeader.substring(7).trim();
         }
-        return true;
-    }
-
-    private boolean verificarRolAdminOGerente(HttpExchange exchange) throws IOException {
-        String perfil = exchange.getRequestHeaders().getFirst("X-User-Perfil");
-        if (!"ADMINISTRATIVO".equalsIgnoreCase(perfil) && !"GERENTE".equalsIgnoreCase(perfil)) {
-            responderJson(exchange, 403, "{\"error\":\"Acceso denegado: requiere perfil Administrativo o Gerente\"}");
-            return false;
-        }
-        return true;
+        return null;
     }
 
     private void responderJson(HttpExchange exchange, int status, String json) throws IOException {
@@ -793,11 +573,34 @@ public class ServidorWeb {
         }
     }
 
+    /**
+     * Extrae de forma segura una lista de mapas del reporte de recaudación.
+     * Centraliza el cast genérico para no repetir @SuppressWarnings en cada handler.
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> obtenerLista(Map<String, Object> reporte, String clave) {
+        Object valor = reporte.get(clave);
+        if (valor instanceof List) {
+            return (List<Map<String, Object>>) valor;
+        }
+        return new ArrayList<>();
+    }
+
+    private String productosAJson(List<Producto> lista) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < lista.size(); i++) {
+            sb.append(productoAJson(lista.get(i)));
+            if (i < lista.size() - 1) sb.append(",");
+        }
+        sb.append("]");
+        return sb.toString();
+    }
+
     private String usuarioAJson(Usuario u) {
         return String.format(Locale.US,
-            "{\"id\":%d,\"nombreUsuario\":\"%s\",\"nombre\":\"%s\",\"apellido\":\"%s\",\"perfil\":\"%s\",\"activo\":%b}",
+            "{\"id\":%d,\"nombreUsuario\":\"%s\",\"nombre\":\"%s\",\"apellido\":\"%s\",\"rol\":\"%s\",\"activo\":%b}",
             u.getId(), escaparJson(u.getNombreUsuario()), escaparJson(u.getNombre()),
-            escaparJson(u.getApellido()), u.getPerfil().name(), u.isActivo()
+            escaparJson(u.getApellido()), u.getRol() != null ? u.getRol().name() : "", u.isActivo()
         );
     }
 
@@ -811,8 +614,8 @@ public class ServidorWeb {
         u.setNombre(m.get("nombre"));
         u.setApellido(m.get("apellido"));
         u.setContrasena(m.get("contrasena"));
-        if (m.containsKey("perfil") && !m.get("perfil").isEmpty()) {
-            u.setPerfil(Perfil.valueOf(m.get("perfil").toUpperCase()));
+        if (m.containsKey("rol") && !m.get("rol").isEmpty()) {
+            u.setRol(Rol.valueOf(m.get("rol").toUpperCase()));
         }
         u.setActivo(!"false".equalsIgnoreCase(m.get("activo")));
         return u;
@@ -820,7 +623,7 @@ public class ServidorWeb {
 
     private String productoAJson(Producto p) {
         return String.format(Locale.US,
-            "{\"codigo\":\"%s\",\"descripcion\":\"%s\",\"categoria\":\"%s\",\"precioUnitario\":%.2f,\"stockActual\":%d,\"stockMinimo\":%d,\"activo\":%b}",
+            "{\"codigo\":\"%s\",\"descripcion\":\"%s\",\"categoria\":\"%s\",\"precioUnitario\":%.2f,\"stockActual\":%.3f,\"stockMinimo\":%.3f,\"activo\":%b}",
             escaparJson(p.getCodigo()), escaparJson(p.getDescripcion()), p.getCategoria().name(),
             p.getPrecioUnitario(), p.getStockActual(), p.getStockMinimo(), p.isActivo()
         );
@@ -828,9 +631,9 @@ public class ServidorWeb {
 
     private String clienteAJson(Cliente c) {
         return String.format(Locale.US,
-            "{\"id\":%d,\"dniCuit\":\"%s\",\"nombre\":\"%s\",\"apellido\":\"%s\",\"telefono\":\"%s\",\"email\":\"%s\",\"aceptaPromociones\":%b,\"activo\":%b}",
+            "{\"id\":%d,\"dniCuit\":\"%s\",\"nombre\":\"%s\",\"apellido\":\"%s\",\"telefono\":\"%s\",\"email\":\"%s\",\"activo\":%b}",
             c.getId(), escaparJson(c.getDniCuit()), escaparJson(c.getNombre()), escaparJson(c.getApellido()),
-            escaparJson(c.getTelefono()), escaparJson(c.getEmail()), c.isAceptaPromociones(), c.isActivo()
+            escaparJson(c.getTelefono()), escaparJson(c.getEmail()), c.isActivo()
         );
     }
 
@@ -844,65 +647,13 @@ public class ServidorWeb {
         return sb.toString();
     }
 
-    private String promocionAJson(Promocion p) {
-        StringBuilder cods = new StringBuilder("[");
-        List<String> lista = p.getProductosCodigos();
-        for (int i = 0; i < lista.size(); i++) {
-            cods.append("\"").append(escaparJson(lista.get(i))).append("\"");
-            if (i < lista.size() - 1) cods.append(",");
-        }
-        cods.append("]");
-
-        return String.format(Locale.US,
-            "{\"id\":%d,\"nombre\":\"%s\",\"tipoDescuento\":\"%s\",\"valor\":%.2f,\"vigenciaDesde\":\"%s\",\"vigenciaHasta\":\"%s\",\"activa\":%b,\"productosCodigos\":%s}",
-            p.getId(), escaparJson(p.getNombre()), p.getTipoDescuento().name(), p.getValor(),
-            p.getVigenciaDesde().toString(), p.getVigenciaHasta().toString(), p.isActiva(), cods.toString()
-        );
-    }
-
-    private String cajaAJson(Caja c) {
-        StringBuilder movs = new StringBuilder("[");
-        List<MovimientoCaja> lista = c.getMovimientos();
-        for (int i = 0; i < lista.size(); i++) {
-            MovimientoCaja m = lista.get(i);
-            movs.append(String.format(Locale.US,
-                "{\"id\":%d,\"tipo\":\"%s\",\"concepto\":\"%s\",\"monto\":%.2f,\"fechaHora\":\"%s\",\"ventaId\":%s}",
-                m.getId(), m.getTipo().name(), escaparJson(m.getConcepto()), m.getMonto(),
-                m.getFechaHora() != null ? m.getFechaHora().toString() : "",
-                m.getVentaId() != null ? m.getVentaId().toString() : "null"
-            ));
-            if (i < lista.size() - 1) movs.append(",");
-        }
-        movs.append("]");
-
-        return String.format(Locale.US,
-            "{\"id\":%d,\"usuarioAperturaId\":%d,\"usuarioCierreId\":%s,\"fechaApertura\":\"%s\",\"fechaCierre\":%s," +
-            "\"montoInicial\":%.2f,\"saldoActual\":%.2f,\"montoEsperado\":%s,\"montoFinalReal\":%s,\"diferencia\":%s," +
-            "\"estado\":\"%s\",\"observaciones\":\"%s\",\"movimientos\":%s}",
-            c.getId(),
-            c.getUsuarioAperturaId(),
-            c.getUsuarioCierreId() != null ? c.getUsuarioCierreId().toString() : "null",
-            c.getFechaApertura() != null ? c.getFechaApertura().toString() : "",
-            c.getFechaCierre() != null ? "\"" + c.getFechaCierre().toString() + "\"" : "null",
-            c.getMontoInicial(),
-            c.calcularSaldoActual(),
-            c.getMontoEsperado() != null ? String.format(Locale.US, "%.2f", c.getMontoEsperado()) : "null",
-            c.getMontoFinalReal() != null ? String.format(Locale.US, "%.2f", c.getMontoFinalReal()) : "null",
-            c.getDiferencia() != null ? String.format(Locale.US, "%.2f", c.getDiferencia()) : "null",
-            c.getEstado().name(),
-            escaparJson(c.getObservaciones()),
-            movs.toString()
-        );
-    }
-
     private String ventaAJson(Venta v) {
         StringBuilder sb = new StringBuilder();
         sb.append(String.format(Locale.US,
-            "{\"id\":%d,\"fecha\":\"%s\",\"importeTotal\":%.2f,\"descuentoTotal\":%.2f,\"medioPago\":\"%s\",\"estado\":\"%s\",\"usuarioId\":%d,\"clienteId\":%s,\"detalles\":[",
+            "{\"id\":%d,\"fecha\":\"%s\",\"importeTotal\":%.2f,\"medioPago\":\"%s\",\"estado\":\"%s\",\"usuarioId\":%d,\"clienteId\":%s,\"detalles\":[",
             v.getId(),
             v.getFecha().toString(),
             v.getImporteTotal(),
-            v.getDescuentoTotal(),
             v.getMedioPago() != null ? v.getMedioPago().name() : "EFECTIVO",
             v.getEstado().name(),
             v.getUsuarioId(),
@@ -914,9 +665,9 @@ public class ServidorWeb {
             double precioU = d.getPrecioUnitario() > 0 ? d.getPrecioUnitario()
                     : ((d.getProducto() != null) ? d.getProducto().getPrecioUnitario() : 0.0);
             sb.append(String.format(Locale.US,
-                "{\"id\":%d,\"productoCodigo\":\"%s\",\"descripcion\":\"%s\",\"cantidad\":%d,\"precioUnitario\":%.2f,\"descuentoAplicado\":%.2f,\"subtotal\":%.2f}",
+                "{\"id\":%d,\"productoCodigo\":\"%s\",\"descripcion\":\"%s\",\"cantidad\":%.3f,\"precioUnitario\":%.2f,\"subtotal\":%.2f}",
                 d.getId(), escaparJson(d.getProductoCodigo()), escaparJson(desc),
-                d.getCantidad(), precioU, d.getDescuentoAplicado(), d.getSubtotal()
+                d.getCantidad(), precioU, d.getSubtotal()
             ));
             if (i < v.getDetalles().size() - 1) sb.append(",");
         }
@@ -931,8 +682,8 @@ public class ServidorWeb {
         p.setDescripcion(m.get("descripcion"));
         p.setCategoria(Categoria.valueOf(m.get("categoria")));
         p.setPrecioUnitario(Double.parseDouble(m.get("precioUnitario")));
-        p.setStockActual(Integer.parseInt(m.get("stockActual")));
-        p.setStockMinimo(Integer.parseInt(m.get("stockMinimo")));
+        p.setStockActual(Double.parseDouble(m.get("stockActual")));
+        p.setStockMinimo(Double.parseDouble(m.get("stockMinimo")));
         p.setActivo(!"false".equalsIgnoreCase(m.get("activo")));
         return p;
     }
@@ -948,57 +699,14 @@ public class ServidorWeb {
         c.setApellido(m.get("apellido"));
         c.setTelefono(m.get("telefono"));
         c.setEmail(m.get("email"));
-        c.setAceptaPromociones(!"false".equalsIgnoreCase(m.get("aceptaPromociones")));
         c.setActivo(!"false".equalsIgnoreCase(m.get("activo")));
         return c;
-    }
-
-    private Promocion jsonAPromocion(String json) {
-        Map<String, String> m = parseSimpleJson(json);
-        Promocion p = new Promocion();
-        if (m.containsKey("id") && !m.get("id").isEmpty() && !"null".equalsIgnoreCase(m.get("id"))) {
-            p.setId(Integer.parseInt(m.get("id")));
-        }
-        p.setNombre(m.get("nombre"));
-        p.setTipoDescuento(TipoDescuento.valueOf(m.get("tipoDescuento").toUpperCase()));
-        p.setValor(Double.parseDouble(m.get("valor")));
-        p.setVigenciaDesde(LocalDate.parse(m.get("vigenciaDesde")));
-        p.setVigenciaHasta(LocalDate.parse(m.get("vigenciaHasta")));
-        p.setActiva(!"false".equalsIgnoreCase(m.get("activa")));
-        p.setProductosCodigos(extraerListaCodigos(json, m));
-        return p;
-    }
-
-    private List<String> extraerListaCodigos(String rawJson, Map<String, String> parsed) {
-        List<String> codigos = new ArrayList<>();
-        int idx = rawJson.indexOf("\"productosCodigos\"");
-        if (idx != -1) {
-            int startArr = rawJson.indexOf("[", idx);
-            int endArr = rawJson.indexOf("]", startArr);
-            if (startArr != -1 && endArr != -1) {
-                String contenido = rawJson.substring(startArr + 1, endArr).replace("\"", "");
-                for (String c : contenido.split(",")) {
-                    if (!c.trim().isEmpty()) codigos.add(c.trim().toUpperCase());
-                }
-                return codigos;
-            }
-        }
-        String plano = parsed.get("productosCodigos");
-        if (plano != null && !plano.isEmpty()) {
-            for (String c : plano.split("\\|")) {
-                if (!c.trim().isEmpty()) codigos.add(c.trim().toUpperCase());
-            }
-        }
-        return codigos;
     }
 
     private Venta parseVentaJson(String json) {
         Venta v = new Venta();
         Map<String, String> cabecera = parseSimpleJson(json);
 
-        if (cabecera.containsKey("usuarioId")) {
-            v.setUsuarioId(Integer.parseInt(cabecera.get("usuarioId").replaceAll("[^0-9]", "")));
-        }
         if (cabecera.containsKey("clienteId")) {
             String cid = cabecera.get("clienteId").replaceAll("[^0-9]", "");
             if (!cid.isEmpty()) v.setClienteId(Integer.parseInt(cid));
@@ -1021,7 +729,7 @@ public class ServidorWeb {
                     item = item.replace("{", "").replace("}", "");
                     Map<String, String> m = parseSimpleJson("{" + item + "}");
                     String codigo = m.get("productoCodigo");
-                    int cant = Integer.parseInt(m.get("cantidad"));
+                    double cant = Double.parseDouble(m.get("cantidad"));
                     double subtotal = m.containsKey("subtotal") ? Double.parseDouble(m.get("subtotal")) : 0.0;
                     v.agregarDetalle(new DetalleVenta(0, 0, codigo, cant, subtotal));
                 }
@@ -1058,6 +766,6 @@ public class ServidorWeb {
 
     private String escaparJson(String s) {
         if (s == null) return "";
-        return s.replace("\"", "\\\"").replace("\n", " ").replace("\r", "");
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", "");
     }
 }

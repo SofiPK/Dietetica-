@@ -2,9 +2,9 @@
  * DIETÉTICA VIDA NATURAL — PROMOCIONES Y DESCUENTOS
  */
 
-let listaPromocionesGlobal = [];
-let listaProductosGlobal = [];
-let editandoPromoId = null;
+var listaPromocionesGlobal = [];
+var listaProductosGlobal = [];
+var editandoPromoId = null;
 
 document.addEventListener("DOMContentLoaded", () => {
     if (!inicializarLayout("promociones")) return;
